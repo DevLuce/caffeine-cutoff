@@ -64,13 +64,28 @@ export default async function HomePage({ searchParams }: HomePageProps) {
   return (
     <main className="mx-auto max-w-5xl px-4 py-5 sm:px-6 sm:py-7">
       {/* Compact single-line hero heading — zero eyebrow/kicker */}
-      <header className="mb-4 max-w-3xl">
+      <header className="mb-4 max-w-4xl">
         <h1 className="text-xl font-extrabold leading-tight tracking-[-0.03em] text-[#1c1917] sm:text-3xl">
-          지금 이 커피를 마시면, 오늘 밤 몇 시에 잠들까?
+          AI가 추천한 오후 음료, 지금 마시면 몇 시에 잠들까?
         </h1>
         <p className="mt-1.5 text-xs leading-relaxed text-[#57534e] sm:text-sm">
-          오후에 AI가 추천한 커피·차를 지금 마시면, 오늘 밤 취침 시각에 체내에
-          남는 카페인 양(mg)과 마지막 마감 시각을 반감기 공식으로 계산합니다.
+          커피·차 AI 추천 답변{" "}
+          <strong className="font-bold text-[#b9382c] tabular-nums">
+            {GATE0_HEADLINE_STATS.coffeeTeaMgOmittedRate}%
+          </strong>
+          ({GATE0_HEADLINE_STATS.coffeeTeaMgOmittedCount}/
+          {GATE0_HEADLINE_STATS.coffeeTeaResponsesCount}편)가 카페인 양(mg)을
+          빠뜨렸습니다 ·{" "}
+          <span className="tabular-nums">{GATE0_WEEK_START} 주</span>{" "}
+          <a
+            href={genrankCategoryUrl("products-food-coffee")}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-0.5 font-semibold text-[#312e81] underline decoration-[#c7d2fe] hover:decoration-[#312e81]"
+          >
+            출처: GenRank.com
+            <ExternalArrowIcon className="h-3.5 w-3.5" />
+          </a>
         </p>
       </header>
 

@@ -120,13 +120,13 @@ export function drawWarningCardCanvas(
   ctx.restore();
 
   ctx.fillStyle = "#1C1917";
-  ctx.font = `700 34px ${fontBase}`;
-  ctx.fillText("몇 시에 잠들까?", 142, 120);
+  ctx.font = `700 32px ${fontBase}`;
+  ctx.fillText("AI가 추천한 오후 음료, 몇 시에 잠들까?", 142, 120);
 
   ctx.fillStyle = "#57534E";
-  ctx.font = `500 24px ${fontBase}`;
+  ctx.font = `500 22px ${fontBase}`;
   ctx.textAlign = "right";
-  ctx.fillText(`${data.weekStart ?? GATE0_WEEK_START} 주 측정`, W - 82, 118);
+  ctx.fillText(`${data.weekStart ?? GATE0_WEEK_START} 주`, W - 82, 118);
   ctx.textAlign = "left";
 
   // Header divider

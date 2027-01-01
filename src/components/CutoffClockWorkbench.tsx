@@ -10,6 +10,7 @@ import {
   CalendarAlarmIcon,
   CardImageIcon,
   CloseSmallIcon,
+  ExternalArrowIcon,
   HeartPulseIcon,
   PlusSmallIcon,
   ShareLinkIcon,
@@ -41,7 +42,12 @@ import {
   QUICK_ADD_CUP_PRESETS,
   type DailyCupEntry,
 } from "@/lib/caffeine/share-state";
-import { GATE0_WEEK_START } from "@/lib/caffeine/verified-findings";
+import {
+  GATE0_WEEK_START,
+  VERIFIED_MISLEADING_CASES,
+  type MisleadingCaseEvidence,
+} from "@/lib/caffeine/verified-findings";
+import { genrankQuestionUrl } from "@/lib/genrank/links";
 
 const STORAGE_KEY = "caffeine-cutoff-profile-v1";
 
@@ -81,6 +87,68 @@ const BEDTIME_PRESETS = [
   { label: "00:00", value: "00:00" },
   { label: "01:00", value: "01:00" },
 ] as const;
+
+const FEATURED_AI_PICKS: ReadonlyArray<{
+  drinkId: string;
+  shortName: string;
+  badge: string;
+  tone: "warn" | "neutral" | "safe";
+}> = [
+  {
+    drinkId: "mega-ice-americano",
+    shortName: "메가MGC 아이스",
+    badge: "AI 카페 추천",
+    tone: "neutral",
+  },
+  {
+    drinkId: "starbucks-americano-tall",
+    shortName: "스타벅스 아메리카노",
+    badge: "AI 커피 1위",
+    tone: "neutral",
+  },
+  {
+    drinkId: "osulloc-moonwalk",
+    shortName: "오설록 달빛걷기",
+    badge: "Gemini 무카페인 오안내",
+    tone: "warn",
+  },
+  {
+    drinkId: "hot6-the-king-zero",
+    shortName: "핫식스 더킹 제로",
+    badge: "네이버AI 저카페인 오안내",
+    tone: "warn",
+  },
+  {
+    drinkId: "bacchus-f",
+    shortName: "박카스F",
+    badge: "네이버AI 무카페인 오안내",
+    tone: "warn",
+  },
+  {
+    drinkId: "ediya-decaf-cold-brew",
+    shortName: "이디야 디카페인",
+    badge: "안전 대안",
+    tone: "safe",
+  },
+];
+
+function findMisleadingCaseForDrink(
+  drinkId: string,
+): MisleadingCaseEvidence | undefined {
+  if (drinkId === "hot6-the-king-zero" || drinkId === "monster-energy-ultra-kr") {
+    return VERIFIED_MISLEADING_CASES.find((c) => c.id === "zero-sugar-100mg");
+  }
+  if (drinkId === "osulloc-moonwalk") {
+    return VERIFIED_MISLEADING_CASES.find((c) => c.id === "moonwalk-fermented-tea");
+  }
+  if (drinkId === "bacchus-f") {
+    return VERIFIED_MISLEADING_CASES.find((c) => c.id === "bacchus-not-caffeine-free");
+  }
+  if (drinkId === "redbull-original-kr" || drinkId === "redbull-sugarfree-kr") {
+    return VERIFIED_MISLEADING_CASES.find((c) => c.id === "us-kr-spec-1-6x");
+  }
+  return undefined;
+}
 
 const FILTER_TABS: ReadonlyArray<{ id: FilterTab; label: string }> = [
   { id: "coffee", label: "커피·카페" },
@@ -218,6 +286,10 @@ export function CutoffClockWorkbench({
   ]);
 
   const activeDrink = getDrinkById(selectedDrinkId) ?? resolvedInitialDrink;
+  const activeMisleadingCase = useMemo(
+    () => findMisleadingCaseForDrink(activeDrink.id),
+    [activeDrink.id],
+  );
 
   const currentTimeMinutes = useMemo(() => {
     try {
@@ -600,8 +672,56 @@ export function CutoffClockWorkbench({
         </div>
       )}
 
-      {/* Primary Interactive Workbench — Verdict + Cup lead above the fold */}
-      <div className="rounded-2xl border border-[#e4ddd3] bg-white p-4 sm:p-6">
+      {/* Primary Interactive Workbench — AI Pick Chips + Verdict + Cup lead above the fold */}
+      <div className="rounded-2xl border border-[#e4ddd3] bg-white p-3.5 sm:p-6">
+        {/* Top 1-Tap GenRank AI Recommendation & Misleading Audit Chips */}
+        <div
+          aria-label="GenRank AI 추천 및 오안내 대표 음료 빠른 선택"
+          className="mb-3.5 grid grid-cols-2 gap-1.5 sm:mb-4 sm:grid-cols-3 lg:grid-cols-6"
+        >
+          {FEATURED_AI_PICKS.map((pick) => {
+            const drink = getDrinkById(pick.drinkId);
+            if (!drink) return null;
+            const isSelected = drink.id === activeDrink.id;
+            return (
+              <button
+                key={pick.drinkId}
+                type="button"
+                onClick={() => setSelectedDrinkId(drink.id)}
+                className={`flex min-h-12 flex-col items-start justify-center rounded-xl border px-2.5 py-1.5 text-left transition-colors ${
+                  isSelected
+                    ? "border-[#1c1917] bg-[#1c1917] text-white"
+                    : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
+                }`}
+              >
+                <span
+                  className={`text-[10px] font-bold leading-tight ${
+                    isSelected
+                      ? "text-[#fde68a]"
+                      : pick.tone === "warn"
+                        ? "text-[#b9382c]"
+                        : pick.tone === "safe"
+                          ? "text-[#0f766e]"
+                          : "text-[#312e81]"
+                  }`}
+                >
+                  {pick.badge}
+                </span>
+                <span className="mt-0.5 flex w-full items-baseline justify-between gap-1 text-xs font-bold leading-tight">
+                  <span className="truncate">{pick.shortName}</span>
+                  <span
+                    className={`shrink-0 text-[10.5px] font-semibold tabular-nums ${
+                      isSelected ? "text-white/80" : "text-[#57534e]"
+                    }`}
+                  >
+                    {drink.caffeineMg}mg
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* TOP HERO UNIT: Cup + Scannable 3-Metric Verdict (Above the fold on 390px & 1440px) */}
         <div
           className={`rounded-2xl border p-3.5 sm:p-5 ${
@@ -758,6 +878,41 @@ export function CutoffClockWorkbench({
                   ? `수면 경계선(50mg)을 +${simulation.excessAboveThresholdMg.toFixed(1)}mg 초과해 입면 지연 ${simulation.sleepDelay.minMinutes}~${simulation.sleepDelay.maxMinutes}분이 예상됩니다 (${simulation.sleepDelay.labelKo}).`
                   : `수면 경계선(50mg) 아래로 내려가 취침 부담이 적습니다 (${simulation.sleepDelay.labelKo}).`}
               </p>
+
+              {/* Inline Verified AI Misleading Claim Rebuttal when applicable */}
+              {activeMisleadingCase && (
+                <div
+                  role="note"
+                  aria-label="AI 오안내 검증 근거"
+                  className="rounded-xl border border-[#fecaca] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#1c1917]"
+                >
+                  <p className="font-bold text-[#991b1b]">
+                    AI 오안내 검증 ({activeMisleadingCase.modelName}):{" "}
+                    {activeMisleadingCase.titleKo}
+                  </p>
+                  <p className="mt-1 text-[#57534e]">
+                    {activeMisleadingCase.officialFactKo}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <Link
+                      href={`/question/${activeMisleadingCase.questionSlug}`}
+                      prefetch={false}
+                      className="font-semibold text-[#1c1917] underline"
+                    >
+                      6개 AI 원문 감사
+                    </Link>
+                    <a
+                      href={genrankQuestionUrl(activeMisleadingCase.questionSlug)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 font-semibold text-[#312e81] underline"
+                    >
+                      GenRank 질문 원문 ({GATE0_WEEK_START} 주)
+                      <ExternalArrowIcon className="h-3 w-3" />
+                    </a>
+                  </div>
+                </div>
+              )}
 
               {/* Action Row: 1 primary viral PNG card CTA + compact secondary utilities */}
               <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap">
