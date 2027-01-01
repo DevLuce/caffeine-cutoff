@@ -782,8 +782,32 @@ export interface SafeAlternativeRecommendation {
   sameCategory: boolean;
 }
 
+export const DRINK_SLUG_ALIASES: Readonly<Record<string, string>> = {
+  "starbucks-americano": "starbucks-americano-tall",
+  "starbucks-cold-brew": "starbucks-cold-brew-tall",
+  "starbucks-latte": "starbucks-cafe-latte-tall",
+  "starbucks-decaf": "starbucks-decaf-americano-tall",
+  "mega-americano": "mega-ice-americano",
+  "compose-americano": "compose-ice-americano",
+  "paiks-americano": "paiks-ice-americano",
+  "twosome-americano": "twosome-americano-regular",
+  "paulbassett-lungo": "paulbassett-lungo-standard",
+  "theventi-americano": "theventi-ice-americano",
+  "monster-ultra": "monster-energy-ultra-kr",
+  "hot6-zero": "hot6-the-king-zero",
+  "redbull": "redbull-original-kr",
+  "bacchus": "bacchus-f",
+  "osulloc-green-tea": "osulloc-pure-green-tea",
+};
+
+export function resolveDrinkSlug(idOrAlias: string): string {
+  const normalized = idOrAlias.trim().toLowerCase();
+  return DRINK_SLUG_ALIASES[normalized] ?? normalized;
+}
+
 export function getDrinkById(id: string): DrinkCatalogItem | undefined {
-  return DRINK_CATALOG.find((item) => item.id === id);
+  const resolved = resolveDrinkSlug(id);
+  return DRINK_CATALOG.find((item) => item.id === resolved);
 }
 
 export function getDrinksByCategory(
