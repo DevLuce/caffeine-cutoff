@@ -1,11 +1,30 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { PwaServiceWorkerRegistrar } from "@/components/PwaManager";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
 import { SITE_URL } from "@/lib/caffeine/verified-findings";
 import "./globals.css";
 
+export const viewport: Viewport = {
+  themeColor: "#1E293B",
+};
+
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "몇시에잠들까",
+    statusBarStyle: "default",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.svg", type: "image/svg+xml" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icon-512.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+  },
   title: {
     default: "몇 시에 잠들까? — AI 추천 커피·차 카페인 마감 시계",
     template: "%s | 몇 시에 잠들까?",
@@ -44,6 +63,7 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-screen bg-[#faf8f5] text-[#1c1917] antialiased">
+        <PwaServiceWorkerRegistrar />
         <SiteHeader />
         {children}
         <SiteFooter />

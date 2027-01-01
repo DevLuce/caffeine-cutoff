@@ -57,15 +57,18 @@ export default async function HomePage({ searchParams }: HomePageProps) {
       : rawMorning === "0" || rawMorning === "false"
         ? false
         : undefined;
+  const initialCupsRaw = readParam(params, "cups");
+  const isSharedEntry =
+    readParam(params, "shared") === "1" || Boolean(initialCupsRaw);
 
   return (
-    <main className="mx-auto max-w-5xl px-4 py-7 sm:px-6 sm:py-10">
+    <main className="mx-auto max-w-5xl px-4 py-5 sm:px-6 sm:py-7">
       {/* Compact single-line hero heading — zero eyebrow/kicker */}
-      <header className="mb-6 max-w-3xl">
-        <h1 className="text-2xl font-extrabold leading-tight tracking-[-0.03em] text-[#1c1917] sm:text-4xl">
+      <header className="mb-4 max-w-3xl">
+        <h1 className="text-xl font-extrabold leading-tight tracking-[-0.03em] text-[#1c1917] sm:text-3xl">
           지금 이 커피를 마시면, 오늘 밤 몇 시에 잠들까?
         </h1>
-        <p className="mt-2.5 text-sm leading-relaxed text-[#57534e] sm:text-base">
+        <p className="mt-1.5 text-xs leading-relaxed text-[#57534e] sm:text-sm">
           오후에 AI가 추천한 커피·차를 지금 마시면, 오늘 밤 취침 시각에 체내에
           남는 카페인 양(mg)과 마지막 마감 시각을 반감기 공식으로 계산합니다.
         </p>
@@ -73,7 +76,7 @@ export default async function HomePage({ searchParams }: HomePageProps) {
 
       {/* Explicit ?state=slow|empty|error view */}
       {explicitState && (
-        <div className="mb-6">
+        <div className="mb-5">
           <StateView state={explicitState} resetHref="/" />
         </div>
       )}
@@ -87,6 +90,8 @@ export default async function HomePage({ searchParams }: HomePageProps) {
           initialBedtime={initialBedtime}
           initialSensitivity={initialSensitivity}
           initialMorningCoffee={initialMorningCoffee}
+          initialCupsRaw={initialCupsRaw}
+          isSharedEntry={isSharedEntry}
         />
       )}
 

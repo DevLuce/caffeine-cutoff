@@ -8,10 +8,14 @@ import { GenRankAttribution } from "@/components/GenRankAttribution";
 import {
   BookmarkSaveIcon,
   CalendarAlarmIcon,
+  CardImageIcon,
+  CloseSmallIcon,
   HeartPulseIcon,
+  PlusSmallIcon,
   ShareLinkIcon,
   SwapArrowIcon,
 } from "@/components/Icons";
+import { PwaInstallButton } from "@/components/PwaManager";
 import {
   DRINK_CATALOG,
   findSafeAlternatives,
@@ -27,6 +31,16 @@ import {
   SLEEP_THRESHOLD_MG,
   type SensitivityLevel,
 } from "@/lib/caffeine/pharmacokinetics";
+import { renderWarningCardPngBlob } from "@/lib/caffeine/share-card";
+import {
+  buildShareQueryParams,
+  cupsToIntakes,
+  decodeCupsParam,
+  hasMorningDefaultCup,
+  parseCustomCupInput,
+  QUICK_ADD_CUP_PRESETS,
+  type DailyCupEntry,
+} from "@/lib/caffeine/share-state";
 import { GATE0_WEEK_START } from "@/lib/caffeine/verified-findings";
 
 const STORAGE_KEY = "caffeine-cutoff-profile-v1";
@@ -37,7 +51,8 @@ interface SavedProfile {
   drinkId: string;
   bedtime: string;
   sensitivity: SensitivityLevel;
-  morningCoffee: boolean;
+  morningCoffee?: boolean;
+  cups?: DailyCupEntry[];
   lastSeenWeekStart: string;
   savedAt: string;
 }
@@ -49,6 +64,8 @@ export interface CutoffClockWorkbenchProps {
   initialBedtime?: string;
   initialSensitivity?: SensitivityLevel;
   initialMorningCoffee?: boolean;
+  initialCupsRaw?: string;
+  isSharedEntry?: boolean;
 }
 
 const TIME_PRESETS = [
@@ -111,6 +128,8 @@ export function CutoffClockWorkbench({
   initialBedtime,
   initialSensitivity,
   initialMorningCoffee,
+  initialCupsRaw,
+  isSharedEntry = false,
 }: CutoffClockWorkbenchProps) {
   const resolvedInitialDrink =
     (initialDrinkId ? getDrinkById(initialDrinkId) : undefined) ??
@@ -131,10 +150,16 @@ export function CutoffClockWorkbench({
   const [sensitivity, setSensitivity] = useState<SensitivityLevel>(
     initialSensitivity ?? "standard",
   );
-  const [morningCoffee, setMorningCoffee] = useState<boolean>(
-    initialMorningCoffee ?? false,
+  const [dailyCups, setDailyCups] = useState<DailyCupEntry[]>(() =>
+    decodeCupsParam(initialCupsRaw, initialMorningCoffee),
   );
+  const [showSharedBanner, setShowSharedBanner] = useState<boolean>(isSharedEntry);
+  const [showCustomCupForm, setShowCustomCupForm] = useState<boolean>(false);
+  const [customCupTime, setCustomCupTime] = useState<string>("13:00");
+  const [customCupMg, setCustomCupMg] = useState<string>("120");
+  const [customCupLabel, setCustomCupLabel] = useState<string>("점심 커피");
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const [cardBusy, setCardBusy] = useState<boolean>(false);
   const [hasSavedProfile, setHasSavedProfile] = useState<boolean>(false);
   const [showAllChips, setShowAllChips] = useState<boolean>(false);
   const [weekUpdateBanner, setWeekUpdateBanner] = useState<string | null>(null);
@@ -149,23 +174,29 @@ export function CutoffClockWorkbench({
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<SavedProfile>;
       setHasSavedProfile(true);
-      if (!initialDrinkId && parsed.drinkId && getDrinkById(parsed.drinkId)) {
-        setSelectedDrinkId(parsed.drinkId);
-      }
-      if (!initialBedtime && parsed.bedtime && /^\d{2}:\d{2}$/.test(parsed.bedtime)) {
-        setBedtimeStr(parsed.bedtime);
-      }
-      if (
-        !initialSensitivity &&
-        parsed.sensitivity &&
-        (parsed.sensitivity === "fast" ||
-          parsed.sensitivity === "standard" ||
-          parsed.sensitivity === "sensitive")
-      ) {
-        setSensitivity(parsed.sensitivity);
-      }
-      if (initialMorningCoffee === undefined && typeof parsed.morningCoffee === "boolean") {
-        setMorningCoffee(parsed.morningCoffee);
+      if (!isSharedEntry) {
+        if (!initialDrinkId && parsed.drinkId && getDrinkById(parsed.drinkId)) {
+          setSelectedDrinkId(parsed.drinkId);
+        }
+        if (!initialBedtime && parsed.bedtime && /^\d{2}:\d{2}$/.test(parsed.bedtime)) {
+          setBedtimeStr(parsed.bedtime);
+        }
+        if (
+          !initialSensitivity &&
+          parsed.sensitivity &&
+          (parsed.sensitivity === "fast" ||
+            parsed.sensitivity === "standard" ||
+            parsed.sensitivity === "sensitive")
+        ) {
+          setSensitivity(parsed.sensitivity);
+        }
+        if (initialCupsRaw === undefined && initialMorningCoffee === undefined) {
+          if (Array.isArray(parsed.cups)) {
+            setDailyCups(parsed.cups.slice(0, 8));
+          } else if (parsed.morningCoffee) {
+            setDailyCups(decodeCupsParam(undefined, true));
+          }
+        }
       }
       if (parsed.lastSeenWeekStart && parsed.lastSeenWeekStart !== latestWeekStart) {
         setWeekUpdateBanner(
@@ -177,10 +208,12 @@ export function CutoffClockWorkbench({
     }
   }, [
     initialBedtime,
+    initialCupsRaw,
     initialDrinkId,
     initialMorningCoffee,
     initialSensitivity,
     initialTime,
+    isSharedEntry,
     latestWeekStart,
   ]);
 
@@ -202,12 +235,11 @@ export function CutoffClockWorkbench({
     }
   }, [bedtimeStr]);
 
-  const existingIntakes = useMemo(
-    () =>
-      morningCoffee
-        ? [{ timeMinutes: 9 * 60, caffeineMg: 150, label: "오전 9시 아메리카노 1잔" }]
-        : [],
-    [morningCoffee],
+  const existingIntakes = useMemo(() => cupsToIntakes(dailyCups), [dailyCups]);
+  const morningChecked = useMemo(() => hasMorningDefaultCup(dailyCups), [dailyCups]);
+  const existingTotalMg = useMemo(
+    () => dailyCups.reduce((sum, cup) => sum + cup.caffeineMg, 0),
+    [dailyCups],
   );
 
   const simulation = useMemo(
@@ -249,6 +281,185 @@ export function CutoffClockWorkbench({
     setFeedbackMsg(msg);
   }
 
+  function handleToggleMorningCoffee(checked: boolean) {
+    if (checked) {
+      if (!hasMorningDefaultCup(dailyCups)) {
+        setDailyCups((prev) => [
+          {
+            id: `cup-morning-${Date.now()}`,
+            timeMinutes: 9 * 60,
+            caffeineMg: 150,
+            label: "아메리카노",
+          },
+          ...prev.slice(0, 7),
+        ]);
+      }
+    } else {
+      setDailyCups((prev) =>
+        prev.filter((c) => !(c.timeMinutes === 9 * 60 && c.caffeineMg === 150)),
+      );
+    }
+  }
+
+  function handleQuickAddCup(preset: (typeof QUICK_ADD_CUP_PRESETS)[number]) {
+    if (dailyCups.length >= 8) {
+      showToast("하루 누적 잔은 최대 8잔까지 추가할 수 있습니다.");
+      return;
+    }
+    setDailyCups((prev) => [
+      ...prev,
+      {
+        id: `cup-${preset.presetId}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        timeMinutes: preset.timeMinutes,
+        caffeineMg: preset.caffeineMg,
+        label: preset.label,
+      },
+    ]);
+    showToast(`${preset.timeStr} ${preset.label}(${preset.caffeineMg}mg)을 누적에 추가했습니다.`);
+  }
+
+  function handleRemoveCup(cupId: string) {
+    setDailyCups((prev) => prev.filter((c) => c.id !== cupId));
+  }
+
+  function handleAddCustomCup() {
+    const parsed = parseCustomCupInput(
+      customCupTime,
+      Number.parseInt(customCupMg, 10),
+      customCupLabel,
+    );
+    if (!parsed) {
+      showToast("시각과 카페인 함량(1~600mg)을 올바르게 입력해 주세요.");
+      return;
+    }
+    if (dailyCups.length >= 8) {
+      showToast("하루 누적 잔은 최대 8잔까지 추가할 수 있습니다.");
+      return;
+    }
+    setDailyCups((prev) => [...prev, parsed]);
+    setShowCustomCupForm(false);
+    showToast(`${customCupTime} ${parsed.label}(${parsed.caffeineMg}mg)을 누적에 추가했습니다.`);
+  }
+
+  function handleResetToMySettings() {
+    setShowSharedBanner(false);
+    if (typeof window !== "undefined") {
+      window.history.replaceState(null, "", "/");
+      try {
+        const raw = window.localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<SavedProfile>;
+          if (parsed.drinkId && getDrinkById(parsed.drinkId)) {
+            setSelectedDrinkId(parsed.drinkId);
+          }
+          if (parsed.bedtime) setBedtimeStr(parsed.bedtime);
+          if (parsed.sensitivity) setSensitivity(parsed.sensitivity);
+          if (Array.isArray(parsed.cups)) {
+            setDailyCups(parsed.cups);
+          } else {
+            setDailyCups(decodeCupsParam(undefined, parsed.morningCoffee));
+          }
+          setTimeStr(getCurrentKstHHMM());
+          showToast("저장해 둔 내 카페인 설정으로 초기화했습니다.");
+          return;
+        }
+      } catch {
+        // Fallback to clean defaults
+      }
+    }
+    setSelectedDrinkId("mega-ice-americano");
+    setBedtimeStr("23:00");
+    setSensitivity("standard");
+    setDailyCups([]);
+    setTimeStr(getCurrentKstHHMM());
+    showToast("기본 설정(취침 23:00 · 표준 5h · 누적 0잔)으로 초기화했습니다.");
+  }
+
+  async function handleShareOrDownloadCard() {
+    setCardBusy(true);
+    try {
+      const topAlt = safeAlternatives[0];
+      const blob = await renderWarningCardPngBlob({
+        drinkNameKo: activeDrink.nameKo,
+        servingLabelKo: activeDrink.servingLabelKo,
+        drinkCaffeineMg: activeDrink.caffeineMg,
+        drinkType: activeDrink.drinkType,
+        drinkTimeLabel: formatMinutesToTime(currentTimeMinutes).timeLabel,
+        bedtimeLabel: simulation.bedtimeTimeLabel,
+        sensitivityLabelKo: SENSITIVITY_PRESETS[sensitivity].labelKo,
+        existingCupsCount: dailyCups.length,
+        existingTotalMg,
+        residualAtBedtimeMg: simulation.residualAtBedtimeMg,
+        thresholdMg: SLEEP_THRESHOLD_MG,
+        exceedsThreshold: simulation.exceedsBedtimeThreshold,
+        safeSleepLabel: simulation.safeSleep.safeSleepTimeLabel,
+        safeSleepNextDay: simulation.safeSleep.dayOffset > 0,
+        cutoffTimeLabel: simulation.cutoff.cutoffTimeLabel,
+        cutoffAbsMinutes: simulation.cutoff.cutoffAbsMinutes,
+        safeAlternative: topAlt
+          ? {
+              nameKo: topAlt.drink.nameKo,
+              caffeineMg: topAlt.drink.caffeineMg,
+              projectedResidualMg: topAlt.projectedResidualAtBedtimeMg,
+            }
+          : null,
+        weekStart: latestWeekStart,
+      });
+
+      const fileName = `caffeine-warning-${activeDrink.id}.png`;
+      const shareParams = buildShareQueryParams({
+        drinkId: activeDrink.id,
+        timeStr,
+        bedtimeStr,
+        sensitivity,
+        cups: dailyCups,
+      });
+      const shareUrl = `${window.location.origin}/?${shareParams.toString()}`;
+
+      const file = new File([blob], fileName, { type: "image/png" });
+      const nav = navigator as Navigator & {
+        canShare?: (data: ShareData) => boolean;
+      };
+      const isMobileDevice =
+        /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (typeof window.matchMedia === "function" &&
+          window.matchMedia("(pointer: coarse)").matches);
+
+      if (
+        isMobileDevice &&
+        typeof nav.share === "function" &&
+        typeof nav.canShare === "function" &&
+        nav.canShare({ files: [file] })
+      ) {
+        await nav.share({
+          files: [file],
+          title: `몇 시에 잠들까? — ${activeDrink.nameKo}`,
+          text: `${timeStr}에 ${activeDrink.nameKo}(${activeDrink.caffeineMg}mg) 마시면 ${simulation.bedtimeTimeLabel} 잔류 ${simulation.residualAtBedtimeMg.toFixed(1)}mg`,
+          url: shareUrl,
+        });
+        showToast("카페인 경고장 이미지를 공유했습니다.");
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast("카페인 경고장 PNG(1080×1350)를 저장했습니다. 카톡·스토리에 바로 올릴 수 있습니다.");
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      showToast("경고장 이미지를 만드는 중 오류가 발생했습니다. 링크 복사를 이용해 주세요.");
+    } finally {
+      setCardBusy(false);
+    }
+  }
+
   function handleDownloadIcs() {
     const cutoffMinutes =
       simulation.cutoff.cutoffAbsMinutes !== null
@@ -281,19 +492,19 @@ export function CutoffClockWorkbench({
   }
 
   async function handleCopyShareLink() {
-    const params = new URLSearchParams({
-      drink: activeDrink.id,
-      time: timeStr,
-      bed: bedtimeStr,
-      hl: sensitivity,
-      morning: morningCoffee ? "1" : "0",
+    const params = buildShareQueryParams({
+      drinkId: activeDrink.id,
+      timeStr,
+      bedtimeStr,
+      sensitivity,
+      cups: dailyCups,
     });
     const shareUrl = `${window.location.origin}/?${params.toString()}`;
     window.history.replaceState(null, "", `/?${params.toString()}`);
 
     try {
       await navigator.clipboard.writeText(shareUrl);
-      showToast("오후 커피 경고장 링크를 복사했습니다. 열어보면 지금 상태가 그대로 복원됩니다.");
+      showToast("공유 링크를 복사했습니다. 친구가 열면 지금 계산 상태가 그대로 복원됩니다.");
     } catch {
       showToast(`공유 주소가 주소창에 반영되었습니다: ${shareUrl}`);
     }
@@ -304,7 +515,8 @@ export function CutoffClockWorkbench({
       drinkId: activeDrink.id,
       bedtime: bedtimeStr,
       sensitivity,
-      morningCoffee,
+      morningCoffee: morningChecked,
+      cups: dailyCups,
       lastSeenWeekStart: latestWeekStart,
       savedAt: new Date().toISOString(),
     };
@@ -313,7 +525,7 @@ export function CutoffClockWorkbench({
       setHasSavedProfile(true);
       setWeekUpdateBanner(null);
       showToast(
-        `내 카페인 시계(취침 ${bedtimeStr}, ${SENSITIVITY_PRESETS[sensitivity].labelKo})를 저장했습니다.`,
+        `내 카페인 시계(취침 ${bedtimeStr}, 누적 ${dailyCups.length}잔, ${SENSITIVITY_PRESETS[sensitivity].labelKo})를 저장했습니다.`,
       );
     } catch {
       showToast("브라우저 저장소가 비활성화되어 저장하지 못했습니다.");
@@ -343,13 +555,40 @@ export function CutoffClockWorkbench({
 
   const exceeds = simulation.exceedsBedtimeThreshold;
   const currentTimeFormatted = formatMinutesToTime(currentTimeMinutes).timeLabel;
-  const safeSleepPrefix =
-    simulation.safeSleep.dayOffset > 0 ? "다음 날 새벽 " : "";
+  const safeSleepText = exceeds
+    ? `${simulation.safeSleep.dayOffset > 0 ? "새벽 " : ""}${simulation.safeSleep.safeSleepTimeLabel}`
+    : `${simulation.bedtimeTimeLabel} 가능`;
+  const cutoffBadgeText =
+    simulation.cutoff.status === "always_safe"
+      ? "제한 없음"
+      : simulation.cutoff.status === "already_exceeded"
+        ? "초과됨"
+        : simulation.cutoff.cutoffTimeLabel ?? "—";
 
   return (
-    <section aria-label="카페인 마감 시계 계산기" className="space-y-6">
+    <section aria-label="카페인 마감 시계 계산기" className="space-y-4">
+      {showSharedBanner && (
+        <div
+          role="region"
+          aria-label="공유받은 결과 안내"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#d8c3ae] bg-[#f3eee6] px-4 py-2.5 text-xs sm:text-sm"
+        >
+          <p className="font-medium text-[#1c1917]">
+            공유받은 카페인 계산 결과입니다 — 내 취침 시각으로 바꿔서 바로 확인해
+            보세요.
+          </p>
+          <button
+            type="button"
+            onClick={handleResetToMySettings}
+            className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#faf8f5]"
+          >
+            내 설정으로 초기화
+          </button>
+        </div>
+      )}
+
       {weekUpdateBanner && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-4 py-3 text-sm text-[#1e1b4b]">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#c7d2fe] bg-[#eef2ff] px-4 py-2.5 text-xs text-[#1e1b4b] sm:text-sm">
           <p className="font-medium">{weekUpdateBanner}</p>
           <Link
             href="/weekly"
@@ -361,10 +600,264 @@ export function CutoffClockWorkbench({
         </div>
       )}
 
-      {/* Primary interactive workbench */}
+      {/* Primary Interactive Workbench — Verdict + Cup lead above the fold */}
       <div className="rounded-2xl border border-[#e4ddd3] bg-white p-4 sm:p-6">
-        {/* Top control row: Time + Bedtime + Sensitivity */}
-        <div className="grid gap-4 border-b border-[#ece6dc] pb-5 lg:grid-cols-3">
+        {/* TOP HERO UNIT: Cup + Scannable 3-Metric Verdict (Above the fold on 390px & 1440px) */}
+        <div
+          className={`rounded-2xl border p-3.5 sm:p-5 ${
+            exceeds
+              ? "border-[#f5b7b1] bg-[#fef2f2]/85"
+              : "border-[#99f6e4] bg-[#ecfdf5]/85"
+          }`}
+        >
+          <div className="grid items-center gap-3.5 sm:grid-cols-[210px_1fr] sm:gap-6">
+            {/* Compact horizontal cup+primary-number layout on mobile, dedicated cup column on sm+ */}
+            <div className="grid grid-cols-[118px_1fr] items-center gap-3 sm:flex sm:flex-col sm:items-center sm:rounded-xl sm:border sm:border-black/5 sm:bg-white/80 sm:px-3 sm:py-3.5">
+              <div className="mx-auto w-full max-w-[118px] sm:max-w-[185px]">
+                <CaffeineCupSvg
+                  residualAtBedtimeMg={simulation.residualAtBedtimeMg}
+                  thresholdMg={SLEEP_THRESHOLD_MG}
+                  bedtimeLabel={simulation.bedtimeTimeLabel}
+                  drinkType={activeDrink.drinkType}
+                  drinkNameKo={activeDrink.nameKo}
+                />
+              </div>
+
+              {/* Mobile immediate readout beside cup */}
+              <div className="space-y-1.5 sm:hidden">
+                <p className="text-xs font-semibold text-[#57534e] tabular-nums">
+                  {currentTimeFormatted} 섭취 · {activeDrink.caffeineMg}mg
+                </p>
+                <p
+                  className={`text-3xl font-extrabold leading-none tracking-[-0.03em] tabular-nums ${
+                    exceeds ? "text-[#b9382c]" : "text-[#0f766e]"
+                  }`}
+                >
+                  {simulation.residualAtBedtimeMg.toFixed(1)}mg
+                </p>
+                <p className="text-xs font-bold text-[#1c1917] tabular-nums">
+                  {simulation.bedtimeTimeLabel} 잔류{" "}
+                  {exceeds
+                    ? `(+${simulation.excessAboveThresholdMg.toFixed(1)}mg 초과)`
+                    : "(50mg 통과)"}
+                </p>
+                <p
+                  className={`inline-block rounded-md px-2 py-0.5 text-xs font-bold tabular-nums ${
+                    exceeds
+                      ? "bg-white text-[#991b1b]"
+                      : "bg-white text-[#115e59]"
+                  }`}
+                >
+                  취침{" "}
+                  <span className="whitespace-nowrap">{safeSleepText}</span>
+                </p>
+              </div>
+
+              <Link
+                href={`/drink/${activeDrink.id}`}
+                className="col-span-2 hidden min-h-8 items-center text-center text-xs font-semibold text-[#5c331c] underline decoration-[#d8c3ae] hover:decoration-[#5c331c] sm:mt-1 sm:inline-flex"
+              >
+                이 음료 상세·마감표 보기
+              </Link>
+            </div>
+
+            {/* Right Verdict Column */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-xs font-semibold text-[#57534e] sm:text-sm">
+                  <strong className="text-[#1c1917]">{activeDrink.nameKo}</strong> ·{" "}
+                  {activeDrink.servingLabelKo} ·{" "}
+                  <span className="tabular-nums">{activeDrink.caffeineMg}mg</span>
+                  {dailyCups.length > 0 && (
+                    <span className="ml-1 font-semibold text-[#5c331c] tabular-nums">
+                      + 누적 {dailyCups.length}잔({existingTotalMg}mg)
+                    </span>
+                  )}
+                </p>
+                <Link
+                  href={`/drink/${activeDrink.id}`}
+                  className="text-xs font-semibold text-[#5c331c] underline sm:hidden"
+                >
+                  상세표
+                </Link>
+              </div>
+
+              {/* Headline (visually primary on sm+, sr-only on narrow mobile where cup readout already displays it) */}
+              <h2
+                className={`sr-only text-lg font-extrabold leading-snug tracking-[-0.025em] sm:not-sr-only sm:text-2xl ${
+                  exceeds ? "text-[#991b1b]" : "text-[#115e59]"
+                }`}
+              >
+                {exceeds ? (
+                  <>
+                    <span className="tabular-nums">{currentTimeFormatted}</span>에
+                    마시면{" "}
+                    <span className="tabular-nums">
+                      {simulation.bedtimeTimeLabel}
+                    </span>
+                    에{" "}
+                    <span className="tabular-nums">
+                      {simulation.residualAtBedtimeMg.toFixed(1)}mg
+                    </span>{" "}
+                    남습니다
+                  </>
+                ) : (
+                  <>
+                    <span className="tabular-nums">{currentTimeFormatted}</span>에
+                    마셔도{" "}
+                    <span className="tabular-nums">
+                      {simulation.bedtimeTimeLabel}
+                    </span>
+                    에{" "}
+                    <span className="tabular-nums">
+                      {simulation.residualAtBedtimeMg.toFixed(1)}mg
+                    </span>
+                    으로 안전 통과합니다
+                  </>
+                )}
+              </h2>
+
+              {/* Scannable 3-column tabular KPI strip */}
+              <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                <div className="rounded-xl border border-black/8 bg-white/90 px-1.5 py-2 min-[360px]:px-2.5 sm:px-3.5 sm:py-2.5">
+                  <dt className="whitespace-nowrap text-[10.5px] font-semibold text-[#57534e] tabular-nums min-[360px]:text-[11px]">
+                    {simulation.bedtimeTimeLabel} 잔류
+                  </dt>
+                  <dd
+                    className={`mt-0.5 whitespace-nowrap text-[12.5px] font-extrabold tabular-nums min-[360px]:text-sm sm:text-xl ${
+                      exceeds ? "text-[#b9382c]" : "text-[#0f766e]"
+                    }`}
+                  >
+                    {simulation.residualAtBedtimeMg.toFixed(1)}mg
+                  </dd>
+                </div>
+                <div className="rounded-xl border border-black/8 bg-white/90 px-1.5 py-2 min-[360px]:px-2.5 sm:px-3.5 sm:py-2.5">
+                  <dt className="whitespace-nowrap text-[10.5px] font-semibold text-[#57534e] min-[360px]:text-[11px]">
+                    50mg 취침
+                  </dt>
+                  <dd className="mt-0.5 whitespace-nowrap text-[12.5px] font-extrabold text-[#1c1917] tabular-nums min-[360px]:text-sm sm:text-xl">
+                    {safeSleepText}
+                  </dd>
+                </div>
+                <div className="rounded-xl border border-black/8 bg-white/90 px-1.5 py-2 min-[360px]:px-2.5 sm:px-3.5 sm:py-2.5">
+                  <dt className="whitespace-nowrap text-[10.5px] font-semibold text-[#57534e] min-[360px]:text-[11px]">
+                    오늘 마감
+                  </dt>
+                  <dd className="mt-0.5 whitespace-nowrap text-[12.5px] font-extrabold text-[#312e81] tabular-nums min-[360px]:text-sm sm:text-xl">
+                    {cutoffBadgeText}
+                  </dd>
+                </div>
+              </dl>
+
+              <p
+                className={`text-xs leading-relaxed sm:text-sm ${
+                  exceeds ? "text-[#7f1d1d]" : "text-[#134e4a]"
+                }`}
+              >
+                {exceeds
+                  ? `수면 경계선(50mg)을 +${simulation.excessAboveThresholdMg.toFixed(1)}mg 초과해 입면 지연 ${simulation.sleepDelay.minMinutes}~${simulation.sleepDelay.maxMinutes}분이 예상됩니다 (${simulation.sleepDelay.labelKo}).`
+                  : `수면 경계선(50mg) 아래로 내려가 취침 부담이 적습니다 (${simulation.sleepDelay.labelKo}).`}
+              </p>
+
+              {/* Action Row: 1 primary viral PNG card CTA + compact secondary utilities */}
+              <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap">
+                <button
+                  type="button"
+                  disabled={cardBusy}
+                  onClick={handleShareOrDownloadCard}
+                  className="col-span-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#1e293b] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0f172a] disabled:opacity-60 sm:col-span-1 sm:w-auto"
+                >
+                  <CardImageIcon className="h-4 w-4 shrink-0" />
+                  {cardBusy ? "경고장 만드는 중..." : "경고장 이미지 저장 / 공유"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadIcs}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
+                >
+                  <CalendarAlarmIcon className="h-4 w-4 shrink-0" />
+                  마감 알람 (.ics)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyShareLink}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
+                >
+                  <ShareLinkIcon className="h-4 w-4 shrink-0" />
+                  링크 복사
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveProfile}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
+                >
+                  <BookmarkSaveIcon className="h-4 w-4 shrink-0" />
+                  {hasSavedProfile ? "설정 다시 저장" : "내 시계 저장"}
+                </button>
+                {exceeds && (
+                  <button
+                    type="button"
+                    onClick={handlePulseVibration}
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#f5b7b1] bg-white px-3 text-xs font-semibold text-[#991b1b] hover:bg-[#fff5f5] sm:text-sm"
+                  >
+                    <HeartPulseIcon className="h-4 w-4 shrink-0" />
+                    심박 진동
+                  </button>
+                )}
+                <PwaInstallButton />
+              </div>
+
+              {feedbackMsg && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-lg bg-white/90 px-3 py-2 text-xs font-medium text-[#1c1917]"
+                >
+                  {feedbackMsg}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* 1-Tap Safe Alternative Swap right below verdict when exceeding (or always accessible) */}
+        {safeAlternatives.length > 0 && (
+          <div className="mt-4 rounded-xl border border-[#99f6e4] bg-[#ecfdf5]/55 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-bold text-[#115e59]">
+                지금({currentTimeFormatted}) 마셔도 {simulation.bedtimeTimeLabel}에
+                50mg 이하로 통과하는 대체 음료
+              </p>
+              <span className="text-xs font-medium text-[#0f766e]">
+                1탭으로 즉시 교체
+              </span>
+            </div>
+            <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
+              {safeAlternatives.map((alt) => (
+                <button
+                  key={alt.drink.id}
+                  type="button"
+                  onClick={() => handleSwapSafeDrink(alt.drink)}
+                  className="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-[#99f6e4] bg-white px-3 py-2 text-left transition-colors hover:bg-[#ecfdf5]"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-[#1c1917]">
+                      {alt.drink.nameKo}
+                    </span>
+                    <span className="block text-xs text-[#0f766e] tabular-nums">
+                      {alt.drink.caffeineMg}mg → 취침 시{" "}
+                      {alt.projectedResidualAtBedtimeMg.toFixed(1)}mg
+                    </span>
+                  </span>
+                  <SwapArrowIcon className="h-4 w-4 shrink-0 text-[#0f766e]" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Controls: Time + Bedtime + Sensitivity */}
+        <div className="mt-5 grid gap-4 border-t border-[#ece6dc] pt-5 lg:grid-cols-3">
           {/* Drinking Time */}
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -379,7 +872,7 @@ export function CutoffClockWorkbench({
                 onClick={() => setTimeStr(getCurrentKstHHMM())}
                 className="min-h-8 rounded-md px-2 text-xs font-semibold text-[#5c331c] underline decoration-[#d8c3ae] hover:bg-[#f3eee6]"
               >
-                지금 시각 맞추기
+                지금 시각
               </button>
             </div>
             <div className="mt-2 space-y-1.5">
@@ -463,227 +956,123 @@ export function CutoffClockWorkbench({
           </div>
         </div>
 
-        {/* Cumulative morning coffee toggle */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#e4ddd3] bg-[#faf8f5] px-3.5 py-2.5">
-          <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium text-[#1c1917]">
-            <input
-              type="checkbox"
-              checked={morningCoffee}
-              onChange={(e) => setMorningCoffee(e.target.checked)}
-              className="h-5 w-5 accent-[#5c331c]"
-            />
-            <span>
-              오전 9시 아메리카노 1잔(150mg) 이미 마심
-              <span className="ml-1.5 text-xs text-[#57534e] tabular-nums">
-                {morningCoffee
-                  ? `(취침 시 기존 잔류 +${simulation.residualAtBedtimeWithoutPlannedMg.toFixed(1)}mg)`
-                  : "(누적 시 오후 허용 한도 급감)"}
-              </span>
+        {/* Multi-Cup Daily Cumulative Stack */}
+        <div className="mt-4 rounded-xl border border-[#e4ddd3] bg-[#faf8f5] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm font-semibold text-[#1c1917]">
+              <input
+                type="checkbox"
+                checked={morningChecked}
+                onChange={(e) => handleToggleMorningCoffee(e.target.checked)}
+                className="h-5 w-5 accent-[#5c331c]"
+              />
+              <span>오전 9시 아메리카노 1잔(150mg) 이미 마심</span>
+            </label>
+            <span className="text-xs font-semibold text-[#57534e] tabular-nums">
+              식약처 1일 권고량(400mg)의 {simulation.dailyLimit.percent}%
             </span>
-          </label>
-          <span className="text-xs font-semibold text-[#57534e] tabular-nums">
-            식약처 1일 권고량(400mg)의 {simulation.dailyLimit.percent}%
-          </span>
-        </div>
-
-        {/* Main visual result: Cup + Verdict + 24h Curve */}
-        <div className="mt-6 grid items-center gap-6 lg:grid-cols-[260px_1fr]">
-          <div className="flex flex-col items-center rounded-xl border border-[#ece6dc] bg-[#faf8f5] px-3 py-4">
-            <CaffeineCupSvg
-              residualAtBedtimeMg={simulation.residualAtBedtimeMg}
-              thresholdMg={SLEEP_THRESHOLD_MG}
-              bedtimeLabel={simulation.bedtimeTimeLabel}
-              drinkType={activeDrink.drinkType}
-              drinkNameKo={activeDrink.nameKo}
-            />
-            <Link
-              href={`/drink/${activeDrink.id}`}
-              className="mt-2 inline-flex min-h-9 items-center text-center text-xs font-semibold text-[#5c331c] underline decoration-[#d8c3ae] hover:decoration-[#5c331c]"
-            >
-              이 음료 상세·마감표 보기
-            </Link>
           </div>
 
-          <div className="space-y-4">
-            {/* Primary Verdict Banner */}
-            <div
-              className={`rounded-xl border p-4 sm:p-5 ${
-                exceeds
-                  ? "border-[#fecaca] bg-[#fef2f2]"
-                  : "border-[#99f6e4] bg-[#ecfdf5]"
-              }`}
+          {/* Quick-add multi-cup presets */}
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-semibold text-[#57534e]">
+              오늘 이미 마신 잔 추가:
+            </span>
+            {QUICK_ADD_CUP_PRESETS.map((preset) => (
+              <button
+                key={preset.presetId}
+                type="button"
+                onClick={() => handleQuickAddCup(preset)}
+                className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-[#cfc6b8] bg-white px-2.5 text-xs font-semibold text-[#1c1917] tabular-nums hover:bg-[#f3eee6]"
+              >
+                <PlusSmallIcon className="h-3.5 w-3.5 text-[#5c331c]" />
+                {preset.timeStr} {preset.label} {preset.caffeineMg}mg
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowCustomCupForm((prev) => !prev)}
+              className="inline-flex min-h-10 items-center gap-1 rounded-lg border border-dashed border-[#b07443] bg-white px-2.5 text-xs font-semibold text-[#5c331c] hover:bg-[#f3eee6]"
             >
-              <p className="text-sm font-semibold text-[#57534e]">
-                {activeDrink.nameKo} · {activeDrink.servingLabelKo} · 공식{" "}
-                <strong className="text-[#1c1917] tabular-nums">
-                  {activeDrink.caffeineMg}mg
-                </strong>
-              </p>
+              <PlusSmallIcon className="h-3.5 w-3.5" />
+              직접 입력
+            </button>
+          </div>
 
-              {exceeds ? (
-                <>
-                  <h2 className="mt-1.5 text-xl font-bold leading-snug tracking-[-0.02em] text-[#991b1b] sm:text-2xl">
-                    <span className="tabular-nums">{currentTimeFormatted}</span>에
-                    마시면{" "}
-                    <span className="tabular-nums">
-                      {simulation.bedtimeTimeLabel}
-                    </span>
-                    에{" "}
-                    <span className="tabular-nums">
-                      {simulation.residualAtBedtimeMg.toFixed(1)}mg
-                    </span>{" "}
-                    남습니다
-                  </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-[#7f1d1d]">
-                    수면 경계선(50mg)을{" "}
-                    <strong className="tabular-nums">
-                      +{simulation.excessAboveThresholdMg.toFixed(1)}mg
-                    </strong>{" "}
-                    초과해{" "}
-                    <strong className="tabular-nums">
-                      {safeSleepPrefix}
-                      {simulation.safeSleep.safeSleepTimeLabel}
-                    </strong>
-                    까지 잠들기 어려울 수 있습니다 ({simulation.sleepDelay.labelKo},
-                    입면 지연 예상 {simulation.sleepDelay.minMinutes}~
-                    {simulation.sleepDelay.maxMinutes}분).
-                  </p>
-                </>
-              ) : (
-                <>
-                  <h2 className="mt-1.5 text-xl font-bold leading-snug tracking-[-0.02em] text-[#115e59] sm:text-2xl">
-                    <span className="tabular-nums">{currentTimeFormatted}</span>에
-                    마셔도{" "}
-                    <span className="tabular-nums">
-                      {simulation.bedtimeTimeLabel}
-                    </span>
-                    에{" "}
-                    <span className="tabular-nums">
-                      {simulation.residualAtBedtimeMg.toFixed(1)}mg
-                    </span>
-                    으로 안전 통과합니다
-                  </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-[#134e4a]">
-                    취침 경계선(50mg) 아래로 내려가 수면 방해 부담이 적습니다 (
-                    {simulation.sleepDelay.labelKo}).
-                  </p>
-                </>
-              )}
+          {/* Custom cup inline form */}
+          {showCustomCupForm && (
+            <div className="mt-3 grid gap-2 rounded-lg border border-[#e4ddd3] bg-white p-3 sm:grid-cols-[120px_110px_1fr_auto]">
+              <input
+                type="time"
+                value={customCupTime}
+                onChange={(e) => setCustomCupTime(e.target.value)}
+                aria-label="이전 섭취 시각"
+                className="min-h-11 rounded-lg border border-[#cfc6b8] px-2.5 text-sm tabular-nums"
+              />
+              <input
+                type="number"
+                min={1}
+                max={600}
+                value={customCupMg}
+                onChange={(e) => setCustomCupMg(e.target.value)}
+                aria-label="이전 섭취 카페인 mg"
+                placeholder="mg"
+                className="min-h-11 rounded-lg border border-[#cfc6b8] px-2.5 text-sm tabular-nums"
+              />
+              <input
+                type="text"
+                maxLength={24}
+                value={customCupLabel}
+                onChange={(e) => setCustomCupLabel(e.target.value)}
+                aria-label="이전 섭취 음료명"
+                placeholder="음료 이름"
+                className="min-h-11 rounded-lg border border-[#cfc6b8] px-2.5 text-sm"
+              />
+              <button
+                type="button"
+                onClick={handleAddCustomCup}
+                className="min-h-11 rounded-lg bg-[#5c331c] px-4 text-sm font-semibold text-white hover:bg-[#472614]"
+              >
+                추가
+              </button>
+            </div>
+          )}
 
-              {/* Cutoff time & heartbeat button */}
-              <div className="mt-3.5 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-black/10 pt-3 text-sm">
-                <span className="font-semibold text-[#1c1917] tabular-nums">
-                  {simulation.cutoff.status === "always_safe"
-                    ? "마감 시각 제한 없음 (카페인 0mg)"
-                    : simulation.cutoff.status === "already_exceeded"
-                      ? "기존 섭취만으로 이미 50mg 초과"
-                      : `이 음료의 오늘 마지막 마감 시각: ${simulation.cutoff.cutoffTimeLabel}`}
-                </span>
-                {exceeds && (
+          {/* Active stacked cups list with individual remove buttons */}
+          {dailyCups.length > 0 && (
+            <div
+              aria-label="오늘 이미 마신 잔 목록"
+              className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[#e4ddd3] pt-2.5"
+            >
+              {dailyCups.map((cup) => (
+                <span
+                  key={cup.id}
+                  className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#d8c3ae] bg-white pl-2.5 pr-1 text-xs font-semibold text-[#1c1917] tabular-nums"
+                >
+                  <span>
+                    {formatMinutesToTime(cup.timeMinutes).timeLabel} {cup.label}{" "}
+                    {cup.caffeineMg}mg
+                  </span>
                   <button
                     type="button"
-                    onClick={handlePulseVibration}
-                    className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-[#f5b7b1] bg-white px-3 text-xs font-semibold text-[#991b1b] hover:bg-[#fff5f5]"
+                    onClick={() => handleRemoveCup(cup.id)}
+                    aria-label={`${formatMinutesToTime(cup.timeMinutes).timeLabel} ${cup.label} 삭제`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-md text-[#57534e] hover:bg-[#fef2f2] hover:text-[#b9382c]"
                   >
-                    <HeartPulseIcon className="h-4 w-4" />
-                    밤 {simulation.bedtimeTimeLabel} 심박 진동 체감
+                    <CloseSmallIcon className="h-3.5 w-3.5" />
                   </button>
-                )}
-              </div>
-            </div>
-
-            {/* 4 Immediate Action Buttons */}
-            <div className="grid gap-2 sm:flex sm:flex-wrap">
-              <button
-                type="button"
-                onClick={handleDownloadIcs}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#1e293b] px-3.5 text-sm font-semibold text-white hover:bg-[#0f172a] sm:w-auto"
-              >
-                <CalendarAlarmIcon className="h-4 w-4 shrink-0" />
-                마감 알람 (.ics) 받기
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-[#faf8f5] px-3.5 text-sm font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:w-auto"
-              >
-                <ShareLinkIcon className="h-4 w-4 shrink-0" />
-                오후 커피 경고장 링크 복사
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveProfile}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3.5 text-sm font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:w-auto"
-              >
-                <BookmarkSaveIcon className="h-4 w-4 shrink-0" />
-                {hasSavedProfile ? "내 설정 다시 저장" : "내 카페인 시계 저장"}
-              </button>
-            </div>
-
-            {feedbackMsg && (
-              <p
-                role="status"
-                aria-live="polite"
-                className="rounded-lg bg-[#f3eee6] px-3.5 py-2 text-xs font-medium text-[#1c1917]"
-              >
-                {feedbackMsg}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {/* 1-Tap Safe Alternative Swap */}
-        {safeAlternatives.length > 0 && (
-          <div className="mt-6 rounded-xl border border-[#99f6e4] bg-[#ecfdf5]/60 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold text-[#115e59]">
-                지금({currentTimeFormatted}) 마셔도 {simulation.bedtimeTimeLabel}에
-                50mg 아래로 통과하는 AI 추천 대체 음료
-              </p>
-              <span className="text-xs font-medium text-[#0f766e]">
-                누르면 컵이 즉시 교체됩니다
+                </span>
+              ))}
+              <span className="ml-auto text-xs text-[#57534e] tabular-nums">
+                기존 {dailyCups.length}잔 취침 잔류: +
+                {simulation.residualAtBedtimeWithoutPlannedMg.toFixed(1)}mg
               </span>
             </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-3">
-              {safeAlternatives.map((alt) => (
-                <button
-                  key={alt.drink.id}
-                  type="button"
-                  onClick={() => handleSwapSafeDrink(alt.drink)}
-                  className="flex min-h-12 items-center justify-between gap-2 rounded-xl border border-[#99f6e4] bg-white px-3.5 py-2.5 text-left transition-colors hover:bg-[#ecfdf5]"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-[#1c1917]">
-                      {alt.drink.nameKo}
-                    </span>
-                    <span className="block text-xs text-[#0f766e] tabular-nums">
-                      {alt.drink.caffeineMg}mg → 취침 시{" "}
-                      {alt.projectedResidualAtBedtimeMg.toFixed(1)}mg
-                    </span>
-                  </span>
-                  <SwapArrowIcon className="h-4 w-4 shrink-0 text-[#0f766e]" />
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* 24h Curve */}
-        <div className="mt-6">
-          <CaffeineCurveSvg
-            curve={simulation.curve}
-            bedtimeAbsMinutes={simulation.bedtimeAbsMinutes}
-            bedtimeLabel={simulation.bedtimeTimeLabel}
-            residualAtBedtimeMg={simulation.residualAtBedtimeMg}
-            safeSleepAbsMinutes={simulation.safeSleep.safeSleepAbsMinutes}
-            safeSleepLabel={simulation.safeSleep.safeSleepTimeLabel}
-            currentTimeMinutes={currentTimeMinutes}
-            thresholdMg={SLEEP_THRESHOLD_MG}
-          />
+          )}
         </div>
 
         {/* Drink Selector Chips by Category */}
-        <div className="mt-6 border-t border-[#ece6dc] pt-5">
+        <div className="mt-5 border-t border-[#ece6dc] pt-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-base font-bold tracking-[-0.02em] text-[#1c1917]">
               AI 추천 음료 1탭 선택 (40종 공식 영양표 검증)
@@ -754,6 +1143,20 @@ export function CutoffClockWorkbench({
                 : `이 분류 전체 ${tabDrinks.length}종 펼쳐 보기`}
             </button>
           )}
+        </div>
+
+        {/* 24h Decay Curve */}
+        <div className="mt-5">
+          <CaffeineCurveSvg
+            curve={simulation.curve}
+            bedtimeAbsMinutes={simulation.bedtimeAbsMinutes}
+            bedtimeLabel={simulation.bedtimeTimeLabel}
+            residualAtBedtimeMg={simulation.residualAtBedtimeMg}
+            safeSleepAbsMinutes={simulation.safeSleep.safeSleepAbsMinutes}
+            safeSleepLabel={simulation.safeSleep.safeSleepTimeLabel}
+            currentTimeMinutes={currentTimeMinutes}
+            thresholdMg={SLEEP_THRESHOLD_MG}
+          />
         </div>
 
         {/* Attribution & official source footer inside workbench */}

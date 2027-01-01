@@ -25,14 +25,14 @@ export function SiteHeader() {
 
         <nav
           aria-label="주요 메뉴"
-          className="-mx-1 flex items-center gap-1 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:overflow-visible sm:px-0 sm:pb-0"
+          className="-mx-1 flex items-center gap-0.5 overflow-x-auto px-1 [scrollbar-width:none] sm:mx-0 sm:gap-1.5 sm:overflow-visible sm:px-0 [&::-webkit-scrollbar]:hidden"
         >
           {NAV_ITEMS.map((item) => (
             <Link
               key={item.href}
               href={item.href}
               prefetch={item.prefetch}
-              className="inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-semibold text-[#57534e] transition-colors hover:bg-[#f3eee6] hover:text-[#1c1917] sm:min-h-11 sm:text-sm"
+              className="inline-flex min-h-10 shrink-0 items-center whitespace-nowrap rounded-lg px-1.5 text-[11px] font-semibold text-[#57534e] transition-colors hover:bg-[#f3eee6] hover:text-[#1c1917] min-[360px]:px-2 min-[360px]:text-xs sm:min-h-11 sm:px-2.5 sm:text-sm"
             >
               {item.label}
             </Link>

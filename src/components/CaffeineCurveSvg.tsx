@@ -209,15 +209,15 @@ export function CaffeineCurveSvg({
             />
             <text
               x={
-                safeSleepX > width - 110
-                  ? Math.max(padLeft + 4, safeSleepX - 8)
-                  : safeSleepX + 8
+                safeSleepX > width - 125
+                  ? Math.max(padLeft + 8, safeSleepX - 10)
+                  : safeSleepX + 10
               }
-              y={thresholdY - 9}
+              y={Math.max(padTop + 14, thresholdY - 14)}
               fontSize="12.5"
               fontWeight="700"
               fill="#0F766E"
-              textAnchor={safeSleepX > width - 110 ? "end" : "start"}
+              textAnchor={safeSleepX > width - 125 ? "end" : "start"}
               className="tabular-nums"
             >
               50mg 이하 {safeSleepLabel}
