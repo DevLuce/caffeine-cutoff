@@ -8,6 +8,7 @@ import {
   CATEGORY_METADATA,
   findVerifiedQuestion,
   GATE0_WEEK_START,
+  SITE_URL,
 } from "@/lib/caffeine/verified-findings";
 import {
   genrankCategoryUrl,
@@ -32,12 +33,27 @@ export async function generateMetadata({
     ? `"${known.labelKo}" — AI 답변 카페인 원문 감사`
     : `질문 원문 감사 (${slug})`;
 
+  const descText = known
+    ? `GenRank.com "${known.labelKo}" 질문에 대한 6개 AI 답변 원문에서 카페인 mg 기재 여부, 수면 주의 누락, 오후 4시 섭취 시 밤 11시 50mg 초과 여부를 검산했습니다.`
+    : `GenRank.com 질문 원문(${slug})의 카페인 함량 기재 여부와 수면 경계선 초과 여부를 검산합니다.`;
+  const ogImg = `${SITE_URL}/question/${slug}/opengraph-image`;
+
   return {
     title: titleText,
-    description: known
-      ? `GenRank.com "${known.labelKo}" 질문에 대한 6개 AI 답변 원문에서 카페인 mg 기재 여부, 수면 주의 누락, 오후 4시 섭취 시 밤 11시 50mg 초과 여부를 검산했습니다.`
-      : `GenRank.com 질문 원문(${slug})의 카페인 함량 기재 여부와 수면 경계선 초과 여부를 검산합니다.`,
+    description: descText,
     alternates: { canonical: `/question/${slug}` },
+    openGraph: {
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      url: `${SITE_URL}/question/${slug}`,
+      images: [{ url: ogImg, width: 1200, height: 630, alt: titleText }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      images: [ogImg],
+    },
   };
 }
 

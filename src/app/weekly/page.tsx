@@ -5,6 +5,7 @@ import { ExternalArrowIcon } from "@/components/Icons";
 import {
   GATE0_COMPARE_WEEK,
   GATE0_WEEK_START,
+  SITE_URL,
   VERIFIED_WEEKLY_CHURN,
   type WeeklyChurnSnapshot,
 } from "@/lib/caffeine/verified-findings";
@@ -22,6 +23,27 @@ export const metadata: Metadata = {
   description:
     "GenRank.com 2026-12-13 주와 2026-12-27 주 비교: 단 2주 만에 AI 추천 음료 92개 중 52개(56.5%)가 목록에서 사라졌습니다.",
   alternates: { canonical: "/weekly" },
+  openGraph: {
+    title: "2주간 AI 추천 음료 교체 타임라인 (56.5% 변동) | 몇 시에 잠들까?",
+    description:
+      "단 2주 만에 AI 추천 음료 56.5%가 교체된 실측 기록. 출처: GenRank.com",
+    url: `${SITE_URL}/weekly`,
+    images: [
+      {
+        url: `${SITE_URL}/weekly/opengraph-image`,
+        width: 1200,
+        height: 630,
+        alt: "2주간 AI 추천 음료 56.5% 교체 타임라인",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "2주간 AI 추천 음료 교체 타임라인 (56.5% 변동) | 몇 시에 잠들까?",
+    description:
+      "캡슐 73.7% · 에너지음료 50.0% · 티 39.3% 교체 실측. 출처: GenRank.com",
+    images: [`${SITE_URL}/weekly/opengraph-image`],
+  },
 };
 
 export default async function WeeklyChurnPage() {

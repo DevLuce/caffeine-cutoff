@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CaffeineCupSvg } from "@/components/CaffeineCupSvg";
 import { CaffeineCurveSvg } from "@/components/CaffeineCurveSvg";
 import { GenRankAttribution } from "@/components/GenRankAttribution";
@@ -16,6 +16,8 @@ import {
   ShareLinkIcon,
   SwapArrowIcon,
 } from "@/components/Icons";
+import { LiveAiScorecard } from "@/components/LiveAiScorecard";
+import { PasteAiAuditor } from "@/components/PasteAiAuditor";
 import { PwaInstallButton } from "@/components/PwaManager";
 import {
   DRINK_CATALOG,
@@ -30,6 +32,7 @@ import {
   SENSITIVITY_PRESETS,
   simulateCaffeineSnapshot,
   SLEEP_THRESHOLD_MG,
+  type DailyLimitProfile,
   type SensitivityLevel,
 } from "@/lib/caffeine/pharmacokinetics";
 import { renderWarningCardPngBlob } from "@/lib/caffeine/share-card";
@@ -47,24 +50,30 @@ import {
   VERIFIED_MISLEADING_CASES,
   type MisleadingCaseEvidence,
 } from "@/lib/caffeine/verified-findings";
+import type { LiveHomeGenRankPayload } from "@/lib/genrank/live-home";
 import { genrankQuestionUrl } from "@/lib/genrank/links";
 
-const STORAGE_KEY = "caffeine-cutoff-profile-v1";
+const STORAGE_KEY = "caffeine-cutoff-profile-v2";
+const LEGACY_STORAGE_KEY = "caffeine-cutoff-profile-v1";
 
 type FilterTab = "coffee" | "tea" | "energy" | "safe";
 
 interface SavedProfile {
   drinkId: string;
+  watchedDrinkId?: string;
   bedtime: string;
   sensitivity: SensitivityLevel;
+  dailyLimitProfile?: DailyLimitProfile;
   morningCoffee?: boolean;
   cups?: DailyCupEntry[];
+  cupsDateKst?: string;
   lastSeenWeekStart: string;
   savedAt: string;
 }
 
 export interface CutoffClockWorkbenchProps {
   latestWeekStart?: string;
+  liveGenRankData?: LiveHomeGenRankPayload;
   initialDrinkId?: string;
   initialTime?: string;
   initialBedtime?: string;
@@ -87,6 +96,16 @@ const BEDTIME_PRESETS = [
   { label: "00:00", value: "00:00" },
   { label: "01:00", value: "01:00" },
 ] as const;
+
+const DAILY_LIMIT_PROFILES: ReadonlyArray<{
+  id: DailyLimitProfile;
+  labelKo: string;
+  limitText: string;
+}> = [
+  { id: "adult", labelKo: "성인", limitText: "400mg" },
+  { id: "pregnant", labelKo: "임산부", limitText: "300mg" },
+  { id: "teen", labelKo: "청소년", limitText: "125mg" },
+];
 
 const FEATURED_AI_PICKS: ReadonlyArray<{
   drinkId: string;
@@ -157,13 +176,15 @@ const FILTER_TABS: ReadonlyArray<{ id: FilterTab; label: string }> = [
   { id: "safe", label: "디카페인·허브티" },
 ];
 
-function getCurrentKstHHMM(): string {
+function getCurrentKstParts(): { hhmm: string; dateKst: string } {
   const now = new Date();
-  const kstMs = now.getTime() + 9 * 60 * 60 * 1000;
-  const kst = new Date(kstMs);
+  const kst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const yyyy = kst.getUTCFullYear();
+  const mo = String(kst.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(kst.getUTCDate()).padStart(2, "0");
   const hh = String(kst.getUTCHours()).padStart(2, "0");
   const mm = String(kst.getUTCMinutes()).padStart(2, "0");
-  return `${hh}:${mm}`;
+  return { hhmm: `${hh}:${mm}`, dateKst: `${yyyy}-${mo}-${dd}` };
 }
 
 function filterDrinksByTab(tab: FilterTab): DrinkCatalogItem[] {
@@ -191,6 +212,7 @@ function filterDrinksByTab(tab: FilterTab): DrinkCatalogItem[] {
 
 export function CutoffClockWorkbench({
   latestWeekStart = GATE0_WEEK_START,
+  liveGenRankData,
   initialDrinkId,
   initialTime,
   initialBedtime,
@@ -204,6 +226,7 @@ export function CutoffClockWorkbench({
     getDrinkById("mega-ice-americano") ??
     DRINK_CATALOG[0]!;
 
+  const cupTopRef = useRef<HTMLDivElement | null>(null);
   const [selectedDrinkId, setSelectedDrinkId] = useState<string>(resolvedInitialDrink.id);
   const [activeTab, setActiveTab] = useState<FilterTab>(() => {
     if (resolvedInitialDrink.isCaffeineFree || resolvedInitialDrink.drinkType === "decaf") {
@@ -218,30 +241,42 @@ export function CutoffClockWorkbench({
   const [sensitivity, setSensitivity] = useState<SensitivityLevel>(
     initialSensitivity ?? "standard",
   );
+  const [dailyLimitProfile, setDailyLimitProfile] =
+    useState<DailyLimitProfile>("adult");
+  const [repeatDailyAlarm, setRepeatDailyAlarm] = useState<boolean>(true);
   const [dailyCups, setDailyCups] = useState<DailyCupEntry[]>(() =>
     decodeCupsParam(initialCupsRaw, initialMorningCoffee),
   );
   const [showSharedBanner, setShowSharedBanner] = useState<boolean>(isSharedEntry);
   const [showCustomCupForm, setShowCustomCupForm] = useState<boolean>(false);
+  const [showCatalogDrawer, setShowCatalogDrawer] = useState<boolean>(false);
+  const [showCurve, setShowCurve] = useState<boolean>(true);
   const [customCupTime, setCustomCupTime] = useState<string>("13:00");
   const [customCupMg, setCustomCupMg] = useState<string>("120");
   const [customCupLabel, setCustomCupLabel] = useState<string>("점심 커피");
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [cardBusy, setCardBusy] = useState<boolean>(false);
   const [hasSavedProfile, setHasSavedProfile] = useState<boolean>(false);
-  const [showAllChips, setShowAllChips] = useState<boolean>(false);
+  const [watchedDrinkName, setWatchedDrinkName] = useState<string | null>(null);
   const [weekUpdateBanner, setWeekUpdateBanner] = useState<string | null>(null);
 
-  // Hydrate current KST time (unless query param locked it) and saved localStorage profile
   useEffect(() => {
+    const { hhmm, dateKst } = getCurrentKstParts();
     if (!initialTime) {
-      setTimeStr(getCurrentKstHHMM());
+      setTimeStr(hhmm);
     }
     try {
-      const raw = window.localStorage.getItem(STORAGE_KEY);
+      const raw =
+        window.localStorage.getItem(STORAGE_KEY) ??
+        window.localStorage.getItem(LEGACY_STORAGE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Partial<SavedProfile>;
       setHasSavedProfile(true);
+      const watched = getDrinkById(parsed.watchedDrinkId ?? parsed.drinkId ?? "");
+      if (watched) {
+        setWatchedDrinkName(watched.nameKo);
+      }
+
       if (!isSharedEntry) {
         if (!initialDrinkId && parsed.drinkId && getDrinkById(parsed.drinkId)) {
           setSelectedDrinkId(parsed.drinkId);
@@ -251,16 +286,25 @@ export function CutoffClockWorkbench({
         }
         if (
           !initialSensitivity &&
-          parsed.sensitivity &&
           (parsed.sensitivity === "fast" ||
             parsed.sensitivity === "standard" ||
             parsed.sensitivity === "sensitive")
         ) {
           setSensitivity(parsed.sensitivity);
         }
+        if (
+          parsed.dailyLimitProfile === "adult" ||
+          parsed.dailyLimitProfile === "pregnant" ||
+          parsed.dailyLimitProfile === "teen"
+        ) {
+          setDailyLimitProfile(parsed.dailyLimitProfile);
+        }
         if (initialCupsRaw === undefined && initialMorningCoffee === undefined) {
-          if (Array.isArray(parsed.cups)) {
+          // Reset daily cups automatically on a new KST day
+          if (Array.isArray(parsed.cups) && (!parsed.cupsDateKst || parsed.cupsDateKst === dateKst)) {
             setDailyCups(parsed.cups.slice(0, 8));
+          } else if (parsed.cupsDateKst && parsed.cupsDateKst !== dateKst) {
+            setDailyCups([]);
           } else if (parsed.morningCoffee) {
             setDailyCups(decodeCupsParam(undefined, true));
           }
@@ -268,7 +312,7 @@ export function CutoffClockWorkbench({
       }
       if (parsed.lastSeenWeekStart && parsed.lastSeenWeekStart !== latestWeekStart) {
         setWeekUpdateBanner(
-          `저장 당시(${parsed.lastSeenWeekStart} 주) 이후 새 측정 주(${latestWeekStart} 주)가 발행되었습니다.`,
+          `저장한 즐겨찾기(${watched?.nameKo ?? "내 음료"}) 기준 ${parsed.lastSeenWeekStart} 주 이후 새 측정 주(${latestWeekStart} 주)가 발행되었습니다.`,
         );
       }
     } catch {
@@ -322,8 +366,16 @@ export function CutoffClockWorkbench({
         existingIntakes,
         plannedDrinkMg: activeDrink.caffeineMg,
         sensitivity,
+        dailyLimitProfile,
       }),
-    [activeDrink.caffeineMg, bedtimeMinutes, currentTimeMinutes, existingIntakes, sensitivity],
+    [
+      activeDrink.caffeineMg,
+      bedtimeMinutes,
+      currentTimeMinutes,
+      dailyLimitProfile,
+      existingIntakes,
+      sensitivity,
+    ],
   );
 
   const safeAlternatives = useMemo(
@@ -351,6 +403,14 @@ export function CutoffClockWorkbench({
 
   function showToast(msg: string) {
     setFeedbackMsg(msg);
+  }
+
+  function handleSelectDrinkAndScroll(drinkId: string) {
+    const drink = getDrinkById(drinkId);
+    if (!drink) return;
+    setSelectedDrinkId(drink.id);
+    showToast(`${drink.nameKo} (${drink.caffeineMg}mg)을 컵에 담아 재계산했습니다.`);
+    cupTopRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   function handleToggleMorningCoffee(checked: boolean) {
@@ -415,10 +475,13 @@ export function CutoffClockWorkbench({
 
   function handleResetToMySettings() {
     setShowSharedBanner(false);
+    const { hhmm } = getCurrentKstParts();
     if (typeof window !== "undefined") {
       window.history.replaceState(null, "", "/");
       try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
+        const raw =
+          window.localStorage.getItem(STORAGE_KEY) ??
+          window.localStorage.getItem(LEGACY_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<SavedProfile>;
           if (parsed.drinkId && getDrinkById(parsed.drinkId)) {
@@ -426,24 +489,26 @@ export function CutoffClockWorkbench({
           }
           if (parsed.bedtime) setBedtimeStr(parsed.bedtime);
           if (parsed.sensitivity) setSensitivity(parsed.sensitivity);
+          if (parsed.dailyLimitProfile) setDailyLimitProfile(parsed.dailyLimitProfile);
           if (Array.isArray(parsed.cups)) {
             setDailyCups(parsed.cups);
           } else {
             setDailyCups(decodeCupsParam(undefined, parsed.morningCoffee));
           }
-          setTimeStr(getCurrentKstHHMM());
+          setTimeStr(hhmm);
           showToast("저장해 둔 내 카페인 설정으로 초기화했습니다.");
           return;
         }
       } catch {
-        // Fallback to clean defaults
+        // Fallback cleanly
       }
     }
     setSelectedDrinkId("mega-ice-americano");
     setBedtimeStr("23:00");
     setSensitivity("standard");
+    setDailyLimitProfile("adult");
     setDailyCups([]);
-    setTimeStr(getCurrentKstHHMM());
+    setTimeStr(hhmm);
     showToast("기본 설정(취침 23:00 · 표준 5h · 누적 0잔)으로 초기화했습니다.");
   }
 
@@ -521,7 +586,7 @@ export function CutoffClockWorkbench({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      showToast("카페인 경고장 PNG(1080×1350)를 저장했습니다. 카톡·스토리에 바로 올릴 수 있습니다.");
+      showToast("카페인 경고장 PNG(1080×1350)를 저장했습니다.");
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
@@ -545,6 +610,7 @@ export function CutoffClockWorkbench({
       drinkCaffeineMg: activeDrink.caffeineMg,
       sensitivityLabelKo: SENSITIVITY_PRESETS[sensitivity].labelKo,
       reminderLeadMinutes: 15,
+      repeatDaily: repeatDailyAlarm,
       siteUrl:
         typeof window !== "undefined"
           ? `${window.location.origin}/drink/${activeDrink.id}`
@@ -555,12 +621,18 @@ export function CutoffClockWorkbench({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `caffeine-cutoff-${activeDrink.id}.ics`;
+    a.download = repeatDailyAlarm
+      ? `caffeine-cutoff-daily-${activeDrink.id}.ics`
+      : `caffeine-cutoff-${activeDrink.id}.ics`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
-    showToast("오늘의 마지막 커피 마감 알람(.ics)을 내려받았습니다.");
+    showToast(
+      repeatDailyAlarm
+        ? "매일 반복 마감 15분 전 알람(.ics · RRULE:DAILY)을 내려받았습니다."
+        : "오늘 1회 마감 15분 전 알람(.ics)을 내려받았습니다.",
+    );
   }
 
   async function handleCopyShareLink() {
@@ -583,21 +655,26 @@ export function CutoffClockWorkbench({
   }
 
   function handleSaveProfile() {
+    const { dateKst } = getCurrentKstParts();
     const payload: SavedProfile = {
       drinkId: activeDrink.id,
+      watchedDrinkId: activeDrink.id,
       bedtime: bedtimeStr,
       sensitivity,
+      dailyLimitProfile,
       morningCoffee: morningChecked,
       cups: dailyCups,
+      cupsDateKst: dateKst,
       lastSeenWeekStart: latestWeekStart,
       savedAt: new Date().toISOString(),
     };
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
       setHasSavedProfile(true);
+      setWatchedDrinkName(activeDrink.nameKo);
       setWeekUpdateBanner(null);
       showToast(
-        `내 카페인 시계(취침 ${bedtimeStr}, 누적 ${dailyCups.length}잔, ${SENSITIVITY_PRESETS[sensitivity].labelKo})를 저장했습니다.`,
+        `내 시계 저장 완료: 취침 ${bedtimeStr}, 즐겨찾기 ${activeDrink.nameKo} 주간 감시 (${latestWeekStart} 주 기준, 누적 잔은 자정 자동 초기화).`,
       );
     } catch {
       showToast("브라우저 저장소가 비활성화되어 저장하지 못했습니다.");
@@ -608,7 +685,7 @@ export function CutoffClockWorkbench({
     if (typeof navigator !== "undefined" && typeof navigator.vibrate === "function") {
       navigator.vibrate([45, 70, 45, 160, 45, 70, 45]);
       showToast(
-        `밤 ${simulation.bedtimeTimeLabel} 체내 ${simulation.residualAtBedtimeMg.toFixed(1)}mg 각성 박동 진동을 재생했습니다.`,
+        `${simulation.bedtimeTimeLabel} 체내 ${simulation.residualAtBedtimeMg.toFixed(1)}mg 각성 박동 진동을 재생했습니다.`,
       );
     } else {
       showToast(
@@ -638,7 +715,7 @@ export function CutoffClockWorkbench({
         : simulation.cutoff.cutoffTimeLabel ?? "—";
 
   return (
-    <section aria-label="카페인 마감 시계 계산기" className="space-y-4">
+    <div className="space-y-6">
       {showSharedBanner && (
         <div
           role="region"
@@ -672,12 +749,16 @@ export function CutoffClockWorkbench({
         </div>
       )}
 
-      {/* Primary Interactive Workbench — AI Pick Chips + Verdict + Cup lead above the fold */}
-      <div className="rounded-2xl border border-[#e4ddd3] bg-white p-3.5 sm:p-6">
-        {/* Top 1-Tap GenRank AI Recommendation & Misleading Audit Chips */}
+      {/* 1. PRIMARY CUTOFF CLOCK — Quiet, immediate above-the-fold calculation */}
+      <section
+        ref={cupTopRef}
+        aria-label="카페인 마감 시계 계산기"
+        className="cc-surface p-3.5 sm:p-6"
+      >
+        {/* Top 1-Tap GenRank AI Pick & Misleading Chips */}
         <div
           aria-label="GenRank AI 추천 및 오안내 대표 음료 빠른 선택"
-          className="mb-3.5 grid grid-cols-2 gap-1.5 sm:mb-4 sm:grid-cols-3 lg:grid-cols-6"
+          className="cc-pick-grid mb-3.5 sm:mb-4"
         >
           {FEATURED_AI_PICKS.map((pick) => {
             const drink = getDrinkById(pick.drinkId);
@@ -722,7 +803,7 @@ export function CutoffClockWorkbench({
           })}
         </div>
 
-        {/* TOP HERO UNIT: Cup + Scannable 3-Metric Verdict (Above the fold on 390px & 1440px) */}
+        {/* Verdict Hero Unit: Transparent Cup + Scannable 3 KPIs + Direct Actions */}
         <div
           className={`rounded-2xl border p-3.5 sm:p-5 ${
             exceeds
@@ -730,10 +811,10 @@ export function CutoffClockWorkbench({
               : "border-[#99f6e4] bg-[#ecfdf5]/85"
           }`}
         >
-          <div className="grid items-center gap-3.5 sm:grid-cols-[210px_1fr] sm:gap-6">
-            {/* Compact horizontal cup+primary-number layout on mobile, dedicated cup column on sm+ */}
-            <div className="grid grid-cols-[118px_1fr] items-center gap-3 sm:flex sm:flex-col sm:items-center sm:rounded-xl sm:border sm:border-black/5 sm:bg-white/80 sm:px-3 sm:py-3.5">
-              <div className="mx-auto w-full max-w-[118px] sm:max-w-[185px]">
+          <div className="cc-verdict-grid">
+            {/* Cup column */}
+            <div className="grid grid-cols-[118px_1fr] items-center gap-3 sm:flex sm:flex-col sm:items-center sm:rounded-xl sm:border sm:border-black/5 sm:bg-white/85 sm:px-3 sm:py-3.5">
+              <div className="mx-auto w-full max-w-[118px] sm:max-w-[180px]">
                 <CaffeineCupSvg
                   residualAtBedtimeMg={simulation.residualAtBedtimeMg}
                   thresholdMg={SLEEP_THRESHOLD_MG}
@@ -743,7 +824,6 @@ export function CutoffClockWorkbench({
                 />
               </div>
 
-              {/* Mobile immediate readout beside cup */}
               <div className="space-y-1.5 sm:hidden">
                 <p className="text-xs font-semibold text-[#57534e] tabular-nums">
                   {currentTimeFormatted} 섭취 · {activeDrink.caffeineMg}mg
@@ -768,8 +848,7 @@ export function CutoffClockWorkbench({
                       : "bg-white text-[#115e59]"
                   }`}
                 >
-                  취침{" "}
-                  <span className="whitespace-nowrap">{safeSleepText}</span>
+                  취침 <span className="whitespace-nowrap">{safeSleepText}</span>
                 </p>
               </div>
 
@@ -781,7 +860,7 @@ export function CutoffClockWorkbench({
               </Link>
             </div>
 
-            {/* Right Verdict Column */}
+            {/* Verdict & Actions column */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <p className="text-xs font-semibold text-[#57534e] sm:text-sm">
@@ -802,7 +881,6 @@ export function CutoffClockWorkbench({
                 </Link>
               </div>
 
-              {/* Headline (visually primary on sm+, sr-only on narrow mobile where cup readout already displays it) */}
               <h2
                 className={`sr-only text-lg font-extrabold leading-snug tracking-[-0.025em] sm:not-sr-only sm:text-2xl ${
                   exceeds ? "text-[#991b1b]" : "text-[#115e59]"
@@ -837,7 +915,6 @@ export function CutoffClockWorkbench({
                 )}
               </h2>
 
-              {/* Scannable 3-column tabular KPI strip */}
               <dl className="grid grid-cols-3 gap-1.5 sm:gap-2">
                 <div className="rounded-xl border border-black/8 bg-white/90 px-1.5 py-2 min-[360px]:px-2.5 sm:px-3.5 sm:py-2.5">
                   <dt className="whitespace-nowrap text-[10.5px] font-semibold text-[#57534e] tabular-nums min-[360px]:text-[11px]">
@@ -879,7 +956,7 @@ export function CutoffClockWorkbench({
                   : `수면 경계선(50mg) 아래로 내려가 취침 부담이 적습니다 (${simulation.sleepDelay.labelKo}).`}
               </p>
 
-              {/* Inline Verified AI Misleading Claim Rebuttal when applicable */}
+              {/* Inline AI Misleading Claim Rebuttal when applicable */}
               {activeMisleadingCase && (
                 <div
                   role="note"
@@ -907,15 +984,15 @@ export function CutoffClockWorkbench({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-0.5 font-semibold text-[#312e81] underline"
                     >
-                      GenRank 질문 원문 ({GATE0_WEEK_START} 주)
+                      GenRank 질문 원문 ({latestWeekStart} 주)
                       <ExternalArrowIcon className="h-3 w-3" />
                     </a>
                   </div>
                 </div>
               )}
 
-              {/* Action Row: 1 primary viral PNG card CTA + compact secondary utilities */}
-              <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap">
+              {/* Focused Action Row */}
+              <div className="grid grid-cols-2 gap-2 pt-1 sm:flex sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   disabled={cardBusy}
@@ -931,7 +1008,7 @@ export function CutoffClockWorkbench({
                   className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
                 >
                   <CalendarAlarmIcon className="h-4 w-4 shrink-0" />
-                  마감 알람 (.ics)
+                  {repeatDailyAlarm ? "매일 마감 알람 (.ics)" : "오늘 마감 알람 (.ics)"}
                 </button>
                 <button
                   type="button"
@@ -947,7 +1024,7 @@ export function CutoffClockWorkbench({
                   className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#cfc6b8] bg-white px-3 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
                 >
                   <BookmarkSaveIcon className="h-4 w-4 shrink-0" />
-                  {hasSavedProfile ? "설정 다시 저장" : "내 시계 저장"}
+                  {hasSavedProfile ? "즐겨찾기·설정 갱신" : "내 시계·주간 감시 저장"}
                 </button>
                 {exceeds && (
                   <button
@@ -962,11 +1039,28 @@ export function CutoffClockWorkbench({
                 <PwaInstallButton />
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534e]">
+                <label className="inline-flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={repeatDailyAlarm}
+                    onChange={(e) => setRepeatDailyAlarm(e.target.checked)}
+                    className="h-4 w-4 accent-[#312e81]"
+                  />
+                  <span>캘린더 마감 알람 매일 반복 (RRULE:DAILY)</span>
+                </label>
+                {watchedDrinkName && (
+                  <span>
+                    주간 감시 중: <strong className="text-[#1c1917]">{watchedDrinkName}</strong>
+                  </span>
+                )}
+              </div>
+
               {feedbackMsg && (
                 <p
                   role="status"
                   aria-live="polite"
-                  className="rounded-lg bg-white/90 px-3 py-2 text-xs font-medium text-[#1c1917]"
+                  className="rounded-lg bg-white/95 px-3 py-2 text-xs font-medium text-[#1c1917]"
                 >
                   {feedbackMsg}
                 </p>
@@ -975,7 +1069,7 @@ export function CutoffClockWorkbench({
           </div>
         </div>
 
-        {/* 1-Tap Safe Alternative Swap right below verdict when exceeding (or always accessible) */}
+        {/* 1-Tap Safe Alternative Swap */}
         {safeAlternatives.length > 0 && (
           <div className="mt-4 rounded-xl border border-[#99f6e4] bg-[#ecfdf5]/55 p-3.5 sm:p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -984,7 +1078,7 @@ export function CutoffClockWorkbench({
                 50mg 이하로 통과하는 대체 음료
               </p>
               <span className="text-xs font-medium text-[#0f766e]">
-                1탭으로 즉시 교체
+                1탭 즉시 교체
               </span>
             </div>
             <div className="mt-2.5 grid gap-2 sm:grid-cols-3">
@@ -1011,9 +1105,8 @@ export function CutoffClockWorkbench({
           </div>
         )}
 
-        {/* Controls: Time + Bedtime + Sensitivity */}
-        <div className="mt-5 grid gap-4 border-t border-[#ece6dc] pt-5 lg:grid-cols-3">
-          {/* Drinking Time */}
+        {/* Controls: Time + Bedtime + Sensitivity + MFDS Target Group */}
+        <div className="cc-controls-grid mt-5 border-t border-[#ece6dc] pt-5">
           <div>
             <div className="flex items-center justify-between gap-2">
               <label
@@ -1024,20 +1117,20 @@ export function CutoffClockWorkbench({
               </label>
               <button
                 type="button"
-                onClick={() => setTimeStr(getCurrentKstHHMM())}
-                className="min-h-8 rounded-md px-2 text-xs font-semibold text-[#5c331c] underline decoration-[#d8c3ae] hover:bg-[#f3eee6]"
+                onClick={() => setTimeStr(getCurrentKstParts().hhmm)}
+                className="min-h-10 rounded-md px-2 text-xs font-semibold text-[#5c331c] underline decoration-[#d8c3ae] hover:bg-[#f3eee6]"
               >
                 지금 시각
               </button>
             </div>
             <div className="mt-2 space-y-1.5">
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-4 gap-1">
                 {TIME_PRESETS.map((preset) => (
                   <button
                     key={preset.value}
                     type="button"
                     onClick={() => setTimeStr(preset.value)}
-                    className={`min-h-11 rounded-lg border px-1 text-xs font-semibold tabular-nums transition-colors sm:px-2 sm:text-sm ${
+                    className={`min-h-11 rounded-lg border px-1 text-xs font-semibold tabular-nums transition-colors ${
                       timeStr === preset.value
                         ? "border-[#1c1917] bg-[#1c1917] text-white"
                         : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
@@ -1058,18 +1151,17 @@ export function CutoffClockWorkbench({
             </div>
           </div>
 
-          {/* Bedtime */}
           <div>
             <span className="block text-xs font-semibold text-[#57534e]">
               목표 취침 시각
             </span>
-            <div className="mt-2 grid grid-cols-4 gap-1.5">
+            <div className="mt-2 grid grid-cols-4 gap-1">
               {BEDTIME_PRESETS.map((preset) => (
                 <button
                   key={preset.value}
                   type="button"
                   onClick={() => setBedtimeStr(preset.value)}
-                  className={`min-h-11 rounded-lg border px-1 text-xs font-semibold tabular-nums transition-colors sm:px-2 sm:text-sm ${
+                  className={`min-h-11 rounded-lg border px-1 text-xs font-semibold tabular-nums transition-colors ${
                     bedtimeStr === preset.value
                       ? "border-[#312e81] bg-[#312e81] text-white"
                       : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
@@ -1081,12 +1173,11 @@ export function CutoffClockWorkbench({
             </div>
           </div>
 
-          {/* Sensitivity */}
           <div>
             <span className="block text-xs font-semibold text-[#57534e]">
               카페인 민감도 (반감기)
             </span>
-            <div className="mt-2 grid grid-cols-3 gap-1.5">
+            <div className="mt-2 grid grid-cols-3 gap-1">
               {(["fast", "standard", "sensitive"] as const).map((level) => {
                 const preset = SENSITIVITY_PRESETS[level];
                 const shortTitle =
@@ -1097,7 +1188,7 @@ export function CutoffClockWorkbench({
                     type="button"
                     onClick={() => setSensitivity(level)}
                     title={preset.descriptionKo}
-                    className={`min-h-11 rounded-lg border px-2 text-xs font-semibold tabular-nums transition-colors sm:text-sm ${
+                    className={`min-h-11 rounded-lg border px-1.5 text-xs font-semibold tabular-nums transition-colors ${
                       sensitivity === level
                         ? "border-[#5c331c] bg-[#5c331c] text-white"
                         : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
@@ -1107,6 +1198,31 @@ export function CutoffClockWorkbench({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-semibold text-[#57534e]">
+              식약처 일일 기준
+            </span>
+            <div className="mt-2 grid grid-cols-3 gap-1">
+              {DAILY_LIMIT_PROFILES.map((prof) => (
+                <button
+                  key={prof.id}
+                  type="button"
+                  onClick={() => setDailyLimitProfile(prof.id)}
+                  className={`min-h-11 rounded-lg border px-1 text-xs font-semibold tabular-nums transition-colors ${
+                    dailyLimitProfile === prof.id
+                      ? "border-[#1e293b] bg-[#1e293b] text-white"
+                      : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
+                  }`}
+                >
+                  <span className="block leading-tight">{prof.labelKo}</span>
+                  <span className="block text-[10px] opacity-80">
+                    {prof.limitText}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -1123,12 +1239,17 @@ export function CutoffClockWorkbench({
               />
               <span>오전 9시 아메리카노 1잔(150mg) 이미 마심</span>
             </label>
-            <span className="text-xs font-semibold text-[#57534e] tabular-nums">
-              식약처 1일 권고량(400mg)의 {simulation.dailyLimit.percent}%
+            <span
+              className={`text-xs font-semibold tabular-nums ${
+                simulation.dailyLimit.exceeded ? "text-[#b9382c]" : "text-[#57534e]"
+              }`}
+            >
+              식약처 1일 권고량({simulation.dailyLimit.limitMg}mg)의{" "}
+              {simulation.dailyLimit.percent}%
+              {simulation.dailyLimit.exceeded ? " · 한도 초과" : ""}
             </span>
           </div>
 
-          {/* Quick-add multi-cup presets */}
           <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             <span className="mr-1 text-xs font-semibold text-[#57534e]">
               오늘 이미 마신 잔 추가:
@@ -1154,7 +1275,6 @@ export function CutoffClockWorkbench({
             </button>
           </div>
 
-          {/* Custom cup inline form */}
           {showCustomCupForm && (
             <div className="mt-3 grid gap-2 rounded-lg border border-[#e4ddd3] bg-white p-3 sm:grid-cols-[120px_110px_1fr_auto]">
               <input
@@ -1193,7 +1313,6 @@ export function CutoffClockWorkbench({
             </div>
           )}
 
-          {/* Active stacked cups list with individual remove buttons */}
           {dailyCups.length > 0 && (
             <div
               aria-label="오늘 이미 마신 잔 목록"
@@ -1226,12 +1345,28 @@ export function CutoffClockWorkbench({
           )}
         </div>
 
-        {/* Drink Selector Chips by Category */}
-        <div className="mt-5 border-t border-[#ece6dc] pt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-bold tracking-[-0.02em] text-[#1c1917]">
-              AI 추천 음료 1탭 선택 (40종 공식 영양표 검증)
-            </h3>
+        {/* Collapsible 40-Drink Catalog + 24h Curve Toggles (keeps first screen clean & calm) */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[#ece6dc] pt-4">
+          <button
+            type="button"
+            onClick={() => setShowCatalogDrawer((prev) => !prev)}
+            className="inline-flex min-h-11 items-center rounded-xl border border-[#cfc6b8] bg-[#faf8f5] px-3.5 text-xs font-semibold text-[#1c1917] hover:bg-[#f3eee6] sm:text-sm"
+          >
+            {showCatalogDrawer
+              ? "전체 40종 음료 목록 접기"
+              : "다른 AI 추천 음료 40종에서 고르기"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCurve((prev) => !prev)}
+            className="inline-flex min-h-10 items-center rounded-lg px-2.5 text-xs font-semibold text-[#57534e] underline hover:text-[#1c1917]"
+          >
+            {showCurve ? "24시간 반감기 곡선 접기" : "24시간 반감기 곡선 보기"}
+          </button>
+        </div>
+
+        {showCatalogDrawer && (
+          <div className="mt-4 rounded-xl border border-[#e4ddd3] bg-[#faf8f5] p-3.5">
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="음료 분류">
               {FILTER_TABS.map((tab) => (
                 <button
@@ -1239,83 +1374,68 @@ export function CutoffClockWorkbench({
                   type="button"
                   role="tab"
                   aria-selected={activeTab === tab.id}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setShowAllChips(false);
-                  }}
+                  onClick={() => setActiveTab(tab.id)}
                   className={`min-h-11 rounded-lg px-3 text-sm font-semibold transition-colors ${
                     activeTab === tab.id
                       ? "bg-[#1c1917] text-white"
-                      : "bg-[#f3eee6] text-[#57534e] hover:text-[#1c1917]"
+                      : "bg-white text-[#57534e] hover:text-[#1c1917]"
                   }`}
                 >
                   {tab.label}
                 </button>
               ))}
             </div>
-          </div>
-
-          <div className="mt-3 grid gap-2 sm:flex sm:flex-wrap">
-            {(showAllChips ? tabDrinks : tabDrinks.slice(0, 6)).map((drink) => {
-              const isSelected = drink.id === activeDrink.id;
-              return (
-                <button
-                  key={drink.id}
-                  type="button"
-                  onClick={() => setSelectedDrinkId(drink.id)}
-                  className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors sm:w-auto sm:justify-start ${
-                    isSelected
-                      ? "border-[#5c331c] bg-[#5c331c] text-white"
-                      : "border-[#e4ddd3] bg-[#faf8f5] text-[#1c1917] hover:bg-[#f3eee6]"
-                  }`}
-                >
-                  <span className="font-semibold">{drink.nameKo}</span>
-                  <span
-                    className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+            <div className="mt-3 grid gap-2 sm:flex sm:flex-wrap">
+              {tabDrinks.map((drink) => {
+                const isSelected = drink.id === activeDrink.id;
+                return (
+                  <button
+                    key={drink.id}
+                    type="button"
+                    onClick={() => setSelectedDrinkId(drink.id)}
+                    className={`inline-flex min-h-11 w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors sm:w-auto sm:justify-start ${
                       isSelected
-                        ? "bg-white/20 text-white"
-                        : drink.caffeineMg >= 132
-                          ? "bg-[#fef2f2] text-[#b9382c]"
-                          : drink.caffeineMg <= 26
-                            ? "bg-[#ecfdf5] text-[#0f766e]"
-                            : "bg-[#ece6dc] text-[#57534e]"
+                        ? "border-[#5c331c] bg-[#5c331c] text-white"
+                        : "border-[#e4ddd3] bg-white text-[#1c1917] hover:bg-[#f3eee6]"
                     }`}
                   >
-                    {drink.caffeineMg}mg
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="font-semibold">{drink.nameKo}</span>
+                    <span
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${
+                        isSelected
+                          ? "bg-white/20 text-white"
+                          : drink.caffeineMg >= 132
+                            ? "bg-[#fef2f2] text-[#b9382c]"
+                            : drink.caffeineMg <= 26
+                              ? "bg-[#ecfdf5] text-[#0f766e]"
+                              : "bg-[#ece6dc] text-[#57534e]"
+                      }`}
+                    >
+                      {drink.caffeineMg}mg
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          {tabDrinks.length > 6 && (
-            <button
-              type="button"
-              onClick={() => setShowAllChips((prev) => !prev)}
-              className="mt-2.5 inline-flex min-h-10 items-center rounded-lg border border-[#e4ddd3] bg-[#faf8f5] px-3 text-xs font-semibold text-[#57534e] hover:bg-[#f3eee6] hover:text-[#1c1917]"
-            >
-              {showAllChips
-                ? "대표 6종만 접기"
-                : `이 분류 전체 ${tabDrinks.length}종 펼쳐 보기`}
-            </button>
-          )}
-        </div>
+        )}
 
-        {/* 24h Decay Curve */}
-        <div className="mt-5">
-          <CaffeineCurveSvg
-            curve={simulation.curve}
-            bedtimeAbsMinutes={simulation.bedtimeAbsMinutes}
-            bedtimeLabel={simulation.bedtimeTimeLabel}
-            residualAtBedtimeMg={simulation.residualAtBedtimeMg}
-            safeSleepAbsMinutes={simulation.safeSleep.safeSleepAbsMinutes}
-            safeSleepLabel={simulation.safeSleep.safeSleepTimeLabel}
-            currentTimeMinutes={currentTimeMinutes}
-            thresholdMg={SLEEP_THRESHOLD_MG}
-          />
-        </div>
+        {showCurve && (
+          <div className="mt-4">
+            <CaffeineCurveSvg
+              curve={simulation.curve}
+              bedtimeAbsMinutes={simulation.bedtimeAbsMinutes}
+              bedtimeLabel={simulation.bedtimeTimeLabel}
+              residualAtBedtimeMg={simulation.residualAtBedtimeMg}
+              safeSleepAbsMinutes={simulation.safeSleep.safeSleepAbsMinutes}
+              safeSleepLabel={simulation.safeSleep.safeSleepTimeLabel}
+              currentTimeMinutes={currentTimeMinutes}
+              thresholdMg={SLEEP_THRESHOLD_MG}
+            />
+          </div>
+        )}
 
-        {/* Attribution & official source footer inside workbench */}
-        <div className="mt-5 space-y-2">
+        <div className="mt-4 space-y-2">
           <p className="text-xs text-[#57534e]">
             영양 기준: {activeDrink.sourceLabel} ({activeDrink.notesKo})
           </p>
@@ -1326,7 +1446,34 @@ export function CutoffClockWorkbench({
             entityName={activeDrink.brandKo}
           />
         </div>
-      </div>
-    </section>
+      </section>
+
+      {/* 2. LIVE GENRANK-DRIVEN 6-AI REAL-TIME SLEEP SCORECARD */}
+      {liveGenRankData && (
+        <LiveAiScorecard
+          liveData={liveGenRankData}
+          currentTimeMinutes={currentTimeMinutes}
+          bedtimeMinutes={bedtimeMinutes}
+          bedtimeLabel={simulation.bedtimeTimeLabel}
+          sensitivity={sensitivity}
+          dailyLimitProfile={dailyLimitProfile}
+          existingIntakes={existingIntakes}
+          activeDrinkId={activeDrink.id}
+          onSelectDrink={handleSelectDrinkAndScroll}
+        />
+      )}
+
+      {/* 3. PASTE-TO-AUDIT CLIENT DETERMINISTIC AI ANSWER VERIFIER */}
+      <PasteAiAuditor
+        currentTimeMinutes={currentTimeMinutes}
+        bedtimeMinutes={bedtimeMinutes}
+        bedtimeLabel={simulation.bedtimeTimeLabel}
+        sensitivity={sensitivity}
+        dailyLimitProfile={dailyLimitProfile}
+        existingIntakes={existingIntakes}
+        weekStart={latestWeekStart}
+        onSelectDrink={handleSelectDrinkAndScroll}
+      />
+    </div>
   );
 }

@@ -5,6 +5,7 @@ import { ExternalArrowIcon } from "@/components/Icons";
 import {
   GATE0_HEADLINE_STATS,
   GATE0_WEEK_START,
+  SITE_URL,
   VERIFIED_MISLEADING_CASES,
 } from "@/lib/caffeine/verified-findings";
 import {
@@ -18,6 +19,27 @@ export const metadata: Metadata = {
   description:
     "GenRank.com 2026-12-27 주 6개 AI 답변 원문 78편에서 확인된 제로슈거 100mg 저카페인 혼동, 오설록 달빛걷기 루이보스 오안내, 박카스 무카페인 오안내, 미국·한국 1.6배 규격 충돌 증거를 공개합니다.",
   alternates: { canonical: "/audit/misleading" },
+  openGraph: {
+    title: "AI 오안내 4대 사례 원문 검증 | 몇 시에 잠들까?",
+    description:
+      "6개 AI 답변 원문 78편에서 공식 성분표와 어긋난 4대 오안내를 원문과 함께 검증합니다. 출처: GenRank.com",
+    url: `${SITE_URL}/audit/misleading`,
+    images: [
+      {
+        url: `${SITE_URL}/audit/misleading/opengraph-image`,
+        width: 1200,
+        height: 630,
+        alt: "AI 오안내 4대 사례 원문 검증",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "AI 오안내 4대 사례 원문 검증 | 몇 시에 잠들까?",
+    description:
+      "제로슈거 100mg·달빛걷기·박카스·미국/한국 규격 차이 원문 검증. 출처: GenRank.com",
+    images: [`${SITE_URL}/audit/misleading/opengraph-image`],
+  },
 };
 
 export default function MisleadingAuditPage() {

@@ -13,6 +13,8 @@ export interface CutoffAlarmIcsInput {
   sensitivityLabelKo?: string;
   /** Minutes before cutoff to fire the reminder alarm (default 15). */
   reminderLeadMinutes?: number;
+  /** Optional daily recurrence rule (RRULE:FREQ=DAILY) for habitual reminders. */
+  repeatDaily?: boolean;
   /** Optional KST calendar date in YYYY-MM-DD format (defaults to current KST date). */
   dateKst?: string;
   /** Optional canonical URL to include in DESCRIPTION. */
@@ -125,7 +127,9 @@ export function generateCutoffAlarmIcs(input: CutoffAlarmIcsInput): string {
   const dateKey = `${year}${String(month).padStart(2, "0")}${String(day).padStart(2, "0")}`;
   const uid = `caffeine-cutoff-${dateKey}-${normalizedCutoff}@caffeine-cutoff.app`;
 
-  const summary = `오늘의 마지막 커피 마감 (${cutoffLabel}) — ${input.drinkNameKo}`;
+  const summary = input.repeatDaily
+    ? `매일 마지막 커피 마감 (${cutoffLabel}) — ${input.drinkNameKo}`
+    : `오늘의 마지막 커피 마감 (${cutoffLabel}) — ${input.drinkNameKo}`;
   const descParts = [
     `${bedtimeLabel} 취침 기준 체내 잔류 카페인을 50mg 이하로 유지하려면 ${cutoffLabel} 이전에 ${input.drinkNameKo} (${input.drinkCaffeineMg}mg) 섭취를 마쳐야 합니다.`,
     input.sensitivityLabelKo ? `적용 반감기: ${input.sensitivityLabelKo}` : null,
@@ -153,6 +157,7 @@ export function generateCutoffAlarmIcs(input: CutoffAlarmIcsInput): string {
     `DTSTAMP:${dtStamp}`,
     `DTSTART;TZID=Asia/Seoul:${startStamp}`,
     `DTEND;TZID=Asia/Seoul:${endStamp}`,
+    ...(input.repeatDaily ? ["RRULE:FREQ=DAILY"] : []),
     `SUMMARY:${escapeIcsText(summary)}`,
     `DESCRIPTION:${escapeIcsText(descParts.join("\n"))}`,
     "BEGIN:VALARM",

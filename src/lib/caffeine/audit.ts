@@ -151,7 +151,7 @@ export function detectKnownMisleadingClaims(
 
   // 2. Osulloc Moonwalk (달빛걷기) misclassified as rooibos / caffeine-free
   const moonwalkRe =
-    /달빛걷기[^.\n]{0,80}(?:루이보스|카페인\s*없이|카페인이\s*없|무카페인)|(?:카페인\s*없이|무카페인)[^.\n]{0,60}달빛걷기/i;
+    /달빛걷기[\s\S]{0,120}?(?:루이보스|카페인\s*없이|카페인이\s*없|무카페인)|(?:카페인\s*없이|카페인이\s*없|무카페인)[\s\S]{0,80}?달빛걷기/i;
   if (moonwalkRe.test(text)) {
     claims.push({
       modelId,

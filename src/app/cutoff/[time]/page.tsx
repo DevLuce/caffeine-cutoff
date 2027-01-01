@@ -12,6 +12,7 @@ import {
   CUTOFF_TIME_SLOTS,
   findCutoffSlot,
   GATE0_WEEK_START,
+  SITE_URL,
 } from "@/lib/caffeine/verified-findings";
 import { genrankEntityUrl } from "@/lib/genrank/links";
 
@@ -30,10 +31,26 @@ export async function generateMetadata({
     return { title: "시각 페이지를 찾을 수 없습니다" };
   }
 
+  const titleText = `${slot.koreanLabel}(${slot.timeLabel})에 마셔도 밤 11시에 잠드는 음료`;
+  const descText = `${slot.timeLabel}에 섭취했을 때 밤 11시 체내 잔류 카페인이 수면 경계선(50mg) 이하로 내려가는 음료와 초과하는 음료를 반감기 공식(5시간)으로 분류했습니다.`;
+  const ogImg = `${SITE_URL}/cutoff/${slot.slug}/opengraph-image`;
+
   return {
-    title: `${slot.koreanLabel}(${slot.timeLabel})에 마셔도 밤 11시에 잠드는 음료`,
-    description: `${slot.timeLabel}에 섭취했을 때 밤 11시 체내 잔류 카페인이 수면 경계선(50mg) 이하로 내려가는 음료와 초과하는 음료를 반감기 공식(5시간)으로 분류했습니다.`,
+    title: titleText,
+    description: descText,
     alternates: { canonical: `/cutoff/${slot.slug}` },
+    openGraph: {
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      url: `${SITE_URL}/cutoff/${slot.slug}`,
+      images: [{ url: ogImg, width: 1200, height: 630, alt: titleText }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      images: [ogImg],
+    },
   };
 }
 

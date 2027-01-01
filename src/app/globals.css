@@ -19,6 +19,10 @@
   --danger-border: #fecaca;
   --espresso: #5c331c;
   --crema: #b07443;
+  --measure-body: 68ch;
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --touch-min: 44px;
 }
 
 html {
@@ -43,11 +47,12 @@ body {
   overflow-x: clip;
   word-break: keep-all;
   overflow-wrap: break-word;
+  line-height: 1.55;
 }
 
 ::selection {
   background-color: #e9dfd1;
-  color: #1c1917;
+  color: var(--ink-primary);
 }
 
 a {
@@ -62,6 +67,72 @@ a {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Explicit responsive layout rules for mobile (320px/390px) and desktop (1024px+) */
+.cc-shell {
+  width: 100%;
+  max-width: 1024px;
+  margin-inline: auto;
+  padding: 24px 24px 40px;
+}
+
+.cc-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-card);
+}
+
+.cc-verdict-grid {
+  display: grid;
+  grid-template-columns: 204px minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+
+.cc-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cc-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 1023px) {
+  .cc-pick-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cc-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639px) {
+  .cc-shell {
+    padding: 16px 14px 32px;
+  }
+  .cc-verdict-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .cc-pick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .cc-controls-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 379px) {
+  .cc-shell {
+    padding: 12px 10px 28px;
+  }
 }
 
 /* Calm custom scrollbar aligned to the cream/espresso palette */

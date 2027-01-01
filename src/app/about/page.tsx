@@ -1,13 +1,34 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { GenRankAttribution } from "@/components/GenRankAttribution";
-import { GATE0_WEEK_START } from "@/lib/caffeine/verified-findings";
+import { GATE0_WEEK_START, SITE_URL } from "@/lib/caffeine/verified-findings";
 
 export const metadata: Metadata = {
   title: "약동학 반감기 공식 · 식약처 기준 · GenRank API 연동",
   description:
     "몇 시에 잠들까?의 카페인 1차 반감기 모델, 수면 경계선 50mg 근거, 식약처 1일 최대 권고량, GenRank API v2 주간 캐시 구조를 설명합니다.",
   alternates: { canonical: "/about" },
+  openGraph: {
+    title: "약동학 반감기 공식 · 식약처 기준 · GenRank API 연동 | 몇 시에 잠들까?",
+    description:
+      "1차 약동학 반감기 모델, 식약처 권고량, GenRank API v2 주간 캐시와 쿼터 보호 구조 안내.",
+    url: `${SITE_URL}/about`,
+    images: [
+      {
+        url: `${SITE_URL}/opengraph-image`,
+        width: 1200,
+        height: 630,
+        alt: "몇 시에 잠들까? 약동학 공식과 데이터 출처",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "약동학 반감기 공식 · 식약처 기준 | 몇 시에 잠들까?",
+    description:
+      "1차 반감기 모델과 식약처·GenRank API v2 출처 안내.",
+    images: [`${SITE_URL}/opengraph-image`],
+  },
 };
 
 export default function AboutPage() {

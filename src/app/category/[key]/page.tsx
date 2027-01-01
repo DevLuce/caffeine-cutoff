@@ -9,6 +9,7 @@ import {
   CATEGORY_METADATA,
   GATE0_WEEK_START,
   getQuestionsByCategory,
+  SITE_URL,
 } from "@/lib/caffeine/verified-findings";
 import {
   genrankCategoryUrl,
@@ -39,10 +40,25 @@ export async function generateMetadata({
     return { title: "카테고리를 찾을 수 없습니다" };
   }
   const meta = CATEGORY_METADATA[key];
+  const titleText = `${meta.nameKo} AI 추천 카페인 마감표`;
+  const descText = `${meta.descriptionKo}. GenRank.com ${GATE0_WEEK_START} 주 측정 기준 ${meta.verifiedQuestionsCount}개 질문과 ${meta.verifiedBrandsCount}개 브랜드 연결.`;
+  const ogImg = `${SITE_URL}/category/${key}/opengraph-image`;
   return {
-    title: `${meta.nameKo} AI 추천 카페인 마감표`,
-    description: `${meta.descriptionKo}. GenRank.com ${GATE0_WEEK_START} 주 측정 기준 ${meta.verifiedQuestionsCount}개 질문과 ${meta.verifiedBrandsCount}개 브랜드 연결.`,
+    title: titleText,
+    description: descText,
     alternates: { canonical: `/category/${key}` },
+    openGraph: {
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      url: `${SITE_URL}/category/${key}`,
+      images: [{ url: ogImg, width: 1200, height: 630, alt: titleText }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${titleText} | 몇 시에 잠들까?`,
+      description: descText,
+      images: [ogImg],
+    },
   };
 }
 

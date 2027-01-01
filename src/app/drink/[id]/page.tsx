@@ -17,6 +17,7 @@ import {
 import {
   CATEGORY_METADATA,
   GATE0_WEEK_START,
+  SITE_URL,
 } from "@/lib/caffeine/verified-findings";
 import { genrankCategoryUrl, genrankEntityUrl } from "@/lib/genrank/links";
 
@@ -55,6 +56,21 @@ export async function generateMetadata({
     openGraph: {
       title: `${drink.nameKo} (${drink.caffeineMg}mg) — 몇 시에 잠들까?`,
       description: `${drink.servingLabelKo}, ${cutoffText}. 출처: GenRank.com (${GATE0_WEEK_START} 주).`,
+      url: `${SITE_URL}/drink/${drink.id}`,
+      images: [
+        {
+          url: `${SITE_URL}/drink/${drink.id}/opengraph-image`,
+          width: 1200,
+          height: 630,
+          alt: `${drink.nameKo} 카페인 ${drink.caffeineMg}mg 마감 시각`,
+        },
+      ],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: `${drink.nameKo} (${drink.caffeineMg}mg) — 몇 시에 잠들까?`,
+      description: `${drink.servingLabelKo}, ${cutoffText}. 출처: GenRank.com`,
+      images: [`${SITE_URL}/drink/${drink.id}/opengraph-image`],
     },
   };
 }

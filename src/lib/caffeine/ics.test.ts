@@ -53,6 +53,21 @@ describe("RFC 5545 .ics alarm generator", () => {
     expect(unfolded).toContain("테스트\\, 음료\\; 특수\\\\이름");
   });
 
+  it("emits RRULE:FREQ=DAILY when repeatDaily is enabled", () => {
+    const ics = generateCutoffAlarmIcs({
+      cutoffTimeMinutes: parseTimeToMinutes("15:04"),
+      bedtimeMinutes: parseTimeToMinutes("23:00"),
+      drinkNameKo: "스타벅스 카페 아메리카노 (Tall)",
+      drinkCaffeineMg: 150,
+      repeatDaily: true,
+      dateKst: "2027-01-02",
+      now: new Date("2027-01-02T03:00:00.000Z"),
+    });
+
+    expect(ics).toContain("RRULE:FREQ=DAILY");
+    expect(ics).toContain("매일 마지막 커피 마감");
+  });
+
   it("folds long multibyte Korean strings without exceeding 75 octets per line", () => {
     const longLine = `SUMMARY:${"가나다라마바사아자차카타파하".repeat(4)}`;
     const folded = foldIcsLine(longLine);

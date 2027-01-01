@@ -38,6 +38,7 @@ import {
   type CacheOrigin,
   type CaffeineCategoryKey,
   type GenRankCategoryRaw,
+  type GenRankModelResponseRaw,
   type GenRankQuestionRaw,
   type GenRankRankingItemRaw,
   type GenRankRunRaw,
@@ -97,6 +98,7 @@ export interface QuestionAuditPageData {
   audit: QuestionAuditSummary;
   weeklyComparison: WeeklyComparisonSummary | null;
   entityLinks: Record<string, string>;
+  rawResponses?: GenRankModelResponseRaw[];
   origin: CacheOrigin;
   stale: boolean;
 }
@@ -402,6 +404,7 @@ export async function getQuestionAuditData(
     audit,
     weeklyComparison,
     entityLinks,
+    rawResponses: latestPayload.data.responses ?? [],
     origin: latestPayload.origin,
     stale: latestPayload.stale,
   };
